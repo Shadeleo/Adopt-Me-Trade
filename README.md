@@ -20,9 +20,18 @@ Affiche la value de chaque pet et de chaque objet directement sur ton sac et tes
 
 Les fichiers sont dans les [Releases](../../releases).
 
-**PC (Windows)** : ouvre `Installer-Values-Adopt-Me.exe`. L'app se lance, et une icône « Values Adopt Me » apparaît sur le Bureau et dans le menu Démarrer : c'est elle qui sert à relancer l'app. Le fichier n'a pas de signature payante : Windows peut afficher un avertissement, et le Contrôle intelligent des applications peut le bloquer.
+**PC (Windows)**
 
-**Android (téléphone et tablette)** : ouvre `Values-Adopt-Me.apk`, autorise l'affichage au-dessus des autres apps, puis appuie sur « Lancer » et partage tout l'écran.
+1. Ouvre `Installer-Values-Adopt-Me.exe`.
+2. Pour relancer l'app plus tard, double-clique sur l'icône « Values Adopt Me » du Bureau. L'installateur ne sert qu'une fois.
+
+Le fichier n'a pas encore de signature officielle. Si le **Contrôle intelligent des applications** est activé sur ton PC, Windows bloque l'installation. Ne désactive pas cette protection : attends une version signée.
+
+**Android (téléphone et tablette)**
+
+1. Ouvre `Values-Adopt-Me.apk` et accepte l'installation depuis ton navigateur si Android le demande.
+2. Autorise l'affichage au-dessus des autres apps.
+3. Appuie sur « Lancer » et partage tout l'écran.
 
 **iPhone et iPad** : impossible. iOS ne laisse pas une app dessiner par-dessus un jeu.
 
