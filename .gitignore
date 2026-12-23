@@ -1,0 +1,17 @@
+.gradle/
+.kotlin/
+build/
+.idea/
+local.properties
+*.jks
+*.hprof
+*.apk
+*.exe
+
+# Values et images Elvebredd : usage personnel, jamais sur GitHub
+pet.bd
+images-pets/
+
+# Notes de travail et aperçus locaux
+docs/superpowers/
+/apercu-*.png

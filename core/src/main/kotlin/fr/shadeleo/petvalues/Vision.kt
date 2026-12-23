@@ -1,0 +1,548 @@
+package fr.shadeleo.petvalues
+
+import kotlinx.serialization.Serializable
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** Image RGB indépendante de Windows et d'Android (pixels au format 0xAARRGGBB). */
+class Frame(val width: Int, val height: Int, val pixels: IntArray) {
+    init { require(pixels.size == width * height) }
+
+    /** Un pixel sur deux, pour chercher vite sur un grand écran. */
+    fun halved(): Frame {
+        val w = width / 2
+        return Frame(w, height / 2, IntArray(w * (height / 2)) { pixels[it / w * 2 * width + it % w * 2] })
+    }
+}
+
+data class Box(val x: Int, val y: Int, val width: Int, val height: Int) {
+    val right get() = x + width
+    val bottom get() = y + height
+    val centerX get() = x + width / 2
+    val centerY get() = y + height / 2
+    fun moved(dx: Int, dy: Int) = Box(x + dx, y + dy, width, height)
+    fun contains(other: Box) = other.centerX in x until right && other.centerY in y until bottom
+}
+
+@Serializable
+data class Badges(val growth: Growth = Growth.NORMAL, val fly: Boolean = false, val ride: Boolean = false)
+
+/**
+ * [badges] est null si les pastilles sont trop floues pour être lues sans risque. [covered] : une fiche du jeu
+ * passe devant ; [hidden] : au point qu'on ne voit plus s'il y a un pet.
+ */
+data class Slot(val box: Box, val badges: Badges?, val covered: Boolean = false, val hidden: Boolean = false)
+
+sealed interface GameScreen {
+    /** Zone occupée par le trade ou l'inventaire. */
+    val area: Box
+    data class Trade(val left: List<Slot>, val right: List<Slot>, override val area: Box) : GameScreen
+    data class Inventory(val slots: List<Slot>, val petsTab: Boolean, override val area: Box, val grid: Grid? = null,
+        /** Catégories d'objets de l'onglet ouvert, null si tout est possible. */
+        val types: Set<String>? = null) : GameScreen
+}
+
+internal val Int.r get() = this shr 16 and 255
+internal val Int.g get() = this shr 8 and 255
+internal val Int.b get() = this and 255
+
+/** Renvoie null si ni un trade ni un inventaire ne sont visibles. */
+fun detectScreen(frame: Frame): GameScreen? {
+    val regions = flatRegions(frame)
+    // Le sac d'abord : pendant un trade, il s'ouvre par-dessus.
+    return detectBackpack(frame, regions) ?: detectTrade(frame, regions) ?: detectOldBackpack(frame)
+}
+
+/** Seulement le trade, même si le sac est ouvert à côté. */
+fun detectTrade(frame: Frame): GameScreen.Trade? = detectTrade(frame, flatRegions(frame))
+
+/**
+ * Un trade : deux grilles jumelles, côte à côte, à trois colonnes.
+ * Les couleurs ne servent pas, car elles changent (bleu, gris...).
+ */
+private fun detectTrade(frame: Frame, regions: List<Region>): GameScreen.Trade? {
+    val grids = regions.filter {
+        it.box.width >= 100 && it.box.width.toDouble() / it.box.height in 0.5..1.7 &&
+            it.count.toDouble() / (it.box.width * it.box.height) in 0.04..0.4 // seulement les traits de la grille
+    }.map { Region(trimTop(frame, it), it.count, it.color) }
+    for (left in grids) for (right in grids) {
+        val width = left.box.width
+        if (right.box.x - left.box.right !in 1..width) continue
+        if (abs(width - right.box.width) > width * 0.05 || abs(left.box.y - right.box.y) > width * 0.05) continue
+        val sizes = listOf(left, right).flatMap { squares(frame, it.box, it.color) }.map { it.width }
+            .filter { width / it.toDouble() in 3.0..3.7 }.sorted()
+        if (sizes.isEmpty()) continue
+        val size = sizes[sizes.size / 2]
+        // Une bulle peut cacher le bas d'une des grilles : elles ont la même hauteur.
+        val height = max(left.box.height, right.box.height)
+        // Toutes les cases sont lues par calcul : même cachée par la coche verte, aucune n'est oubliée.
+        fun cells(panel: Region): List<Slot> {
+            val gap = (panel.box.width - 3 * size) / 4.0
+            val rows = ((height - gap) / (size + gap)).roundToInt()
+            val boxes = (0 until rows * 3).map { i ->
+                Box((panel.box.x + gap + i % 3 * (size + gap)).roundToInt(), (panel.box.y + gap + i / 3 * (size + gap)).roundToInt(), size, size)
+            }.filter { it.bottom <= frame.height && it.right <= frame.width }
+            val slots = mutableListOf<Slot>()
+            for (box in boxes) {
+                if (emptyTop(frame, box)) break // les pets se rangent dans l'ordre : rien après une case vide
+                val covered = covered(frame, box, gap, panel.color)
+                val visible = hasPet(frame, box)
+                if (!visible && !covered) continue
+                // Sous une grille plus courte que l'autre, il n'y a pas de case : juste le fond de la fenêtre.
+                if (!visible && box.y + box.height / 2 > panel.box.bottom && flat(frame, box)) continue
+                slots += Slot(box, if (covered) null else readBadges(frame, box), covered, hidden = !visible)
+            }
+            return slots
+        }
+        return GameScreen.Trade(cells(left), cells(right), around(listOf(left.box, right.box)))
+    }
+    return null
+}
+
+/** Le bas d'une lettre du pseudo (g, j, p...) peut toucher le cadre : on part du premier trait complet. */
+private fun trimTop(frame: Frame, region: Region): Box {
+    val box = region.box
+    for (y in box.y until box.y + box.height / 4) {
+        val count = (box.x until box.right).count { close(frame.pixels[y * frame.width + it], region.color) }
+        if (count > box.width * 0.6) return Box(box.x, y, box.width, box.bottom - y)
+    }
+    return box
+}
+
+private fun flat(frame: Frame, box: Box): Boolean {
+    val pixels = frame.scaled(box, 12)
+    return pixels.count { close(it, pixels[78]) } >= pixels.size * 0.9
+}
+
+/** Case grise dont le haut est visible et uni, même si une fiche en cache le reste. Un pet a un fond clair. */
+private fun emptyTop(frame: Frame, box: Box): Boolean {
+    val ys = box.y + box.height / 12..box.y + box.height / 5
+    val xs = box.x + box.width / 6..box.right - box.width / 6
+    val first = frame.pixels[ys.first * frame.width + xs.first]
+    if (min(first.r, min(first.g, first.b)) >= 212 || max(first.r, max(first.g, first.b)) - min(first.r, min(first.g, first.b)) > 40) return false
+    return ys.all { y -> xs.all { x -> close(frame.pixels[y * frame.width + x], first) } }
+}
+
+/** Vrai si une fiche ou une bulle passe sur le cadre de la case : un badge pourrait être caché. */
+private fun covered(frame: Frame, box: Box, gap: Double, color: Int): Boolean {
+    val half = max(1, (gap / 2).roundToInt())
+    fun hidden(x: Int, y: Int) = x in 0 until frame.width && y in 0 until frame.height && !close(frame.pixels[y * frame.width + x], color)
+    val steps = 1..9
+    val sides = listOf(
+        steps.count { hidden(box.x - half, box.y + it * box.height / 10) }, steps.count { hidden(box.right + half - 1, box.y + it * box.height / 10) },
+        steps.count { hidden(box.x + it * box.width / 10, box.bottom + half - 1) },
+    )
+    return sides.any { it >= 2 }
+}
+
+internal fun isGreen(color: Int) = color.g > 130 && color.g - color.r > 50 && color.g - color.b > 50
+internal fun isOrange(color: Int) = color.r > 215 && color.g in 90..175 && color.b < 90
+
+/** Ce que contient chaque onglet du sac, ligne par ligne. Le premier et le dernier mélangent tout. */
+private val TABS = listOf(
+    null, setOf(PETS, "eggs"),
+    setOf("pet wear"), setOf("strollers"),
+    setOf("food", "other"), setOf("vehicles"),
+    setOf("toys", "other"), setOf("gifts", "eggs", "other"),
+    setOf("stickers"), null,
+)
+
+internal fun tabTypes(index: Int): Set<String>? = TABS.getOrNull(index)
+
+/** Le sac actuel : catégories en icônes sur deux colonnes, la deuxième étant « Pets ». */
+private fun detectBackpack(frame: Frame, regions: List<Region>): GameScreen.Inventory? {
+    fun buttons(test: (Int) -> Boolean) = components(frame, test = test).map { it.first }
+        .filter { it.width >= 24 && it.width.toDouble() / it.height in 1.1..2.2 }
+    val greens = buttons(::isGreen)
+    for (active in buttons(::isOrange)) {
+        val tabs = greens.filter {
+            abs(it.width - active.width) <= active.width * 0.12 &&
+                abs(it.x - active.x) < active.width * 1.4 && abs(it.y - active.y) < active.width * 5
+        } + active
+        val left = tabs.minOf { it.x }
+        val columns = tabs.groupBy { (it.x - left + active.width / 2) / active.width }
+        if (tabs.size < 6 || columns.keys != setOf(0, 1)) continue
+        val tabArea = around(tabs)
+        val panel = regions.filter { it.box.contains(tabArea) || it.box.x <= tabArea.x && it.box.right > tabArea.right }
+            .filter { it.box.x <= tabArea.x && it.box.y <= tabArea.y && it.box.bottom >= tabArea.centerY && it.box.width > tabArea.width * 2.5 && it.box.width < tabArea.width * 6 }
+            .minByOrNull { it.box.width * it.box.height } ?: continue
+        val grid = Box(tabArea.right, tabArea.y - active.height, panel.box.right - tabArea.right, panel.box.bottom - tabArea.y + active.height)
+        val squares = squares(frame, grid, panel.color).filter { it.width in active.width..active.width * 2 }
+        val petsTab = active.x > left + active.width / 2 && active.y < tabs.minOf { it.y } + active.height / 2
+        val row = ((active.y - tabs.minOf { it.y }) / (active.width * 0.786)).roundToInt()
+        val index = row * 2 + if (active.x > left + active.width / 2) 1 else 0
+        val types = tabTypes(index)
+        val objects = types != null && PETS !in types
+        val cells = squares.filter { if (objects) hasThing(frame.scaled(it, 24)) else hasPet(frame, it) }
+        // Le panneau blanc des catégories commence à la même hauteur que la grille.
+        val top = tabArea.y - active.height * 62 / 100
+        val scroll = Box(tabArea.right, top, panel.box.right - tabArea.right, panel.box.bottom - top)
+        return GameScreen.Inventory(slots(frame, cells), petsTab, panel.box, gridOf(squares, scroll, tabArea, panel.color, active, index), types)
+    }
+    return null
+}
+
+private fun gridOf(squares: List<Box>, zone: Box, tabs: Box, background: Int, active: Box, index: Int): Grid? {
+    if (squares.isEmpty()) return null
+    val size = squares.map { it.width }.sorted()[squares.size / 2]
+    val found = squares.map { it.x }.sorted().fold(listOf<Int>()) { xs, x -> if (xs.isEmpty() || x - xs.last() > size / 2) xs + x else xs }
+    // Un seul objet dans l'onglet : l'écart entre deux cases se déduit de leur taille (160 pour 152 dans le jeu).
+    val pitch = found.zipWithNext { a, b -> b - a }.minOrNull() ?: (size * 20 / 19)
+    if (pitch > size * 1.3) return null
+    // Une infobulle peut cacher une colonne : on complète avec l'écart régulier.
+    val before = generateSequence(found.first() - pitch) { it - pitch }.takeWhile { it >= zone.x }.toList().reversed()
+    val after = generateSequence(found.first()) { it + pitch }.takeWhile { it + size <= zone.right }.toList()
+    return Grid(before + after, size, zone, tabs, background, active, index)
+}
+
+/** L'ancien sac, à fond bleu clair, avec les noms des catégories en colonne. */
+private fun detectOldBackpack(frame: Frame): GameScreen.Inventory? {
+    val tiles = components(frame) { min(it.r, min(it.g, it.b)) >= 212 }
+        .filter { (box, count) -> isSquare(box) && count > box.width * box.height * 0.18 }.map { it.first }
+    fun tabs(test: (Int) -> Boolean) = components(frame, test = test).map { it.first }
+        .filter { it.width >= 50 && it.width.toDouble() / it.height in 2.5..6.5 }
+    val greenTabs = tabs(::isGreen)
+    val active = tabs(::isOrange).firstOrNull { orange ->
+        greenTabs.count { abs(it.x - orange.x) < orange.width / 5 && abs(it.width - orange.width) < orange.width / 4 } >= 2
+    } ?: return null
+    val column = greenTabs.filter { abs(it.x - active.x) < active.width / 5 }
+    val slots = slots(frame, tiles.filter { it.x >= active.right })
+    // Un panneau du jeu a aussi des lignes vertes et orange : il faut de vraies rangées de cases à côté.
+    if (slots.groupBy { it.box.y }.count { it.value.size >= 3 } < 2) return null
+    return GameScreen.Inventory(slots, column.none { it.bottom <= active.centerY }, around(column + active + slots.map { it.box }),
+        types = if (column.none { it.bottom <= active.centerY }) setOf(PETS, "eggs") else null)
+}
+
+private fun isSquare(box: Box) = box.width >= 36 && box.width.toDouble() / box.height in 0.85..1.18
+
+/** Cases carrées posées sur un fond uni de couleur [background], dans [zone]. */
+private fun squares(frame: Frame, zone: Box, background: Int): List<Box> =
+    components(frame, zone) { !close(it, background) }.map { it.first }.filter(::isSquare)
+
+/**
+ * Le bouton vert « + », même quand son reflet blanc passe dessus (toutes les deux ou trois secondes).
+ * Il est vert jusqu'au bord ; un pet vert, lui, est posé sur un fond clair.
+ */
+internal fun isPlus(pixels: IntArray): Boolean {
+    val ring = pixels.filterIndexed { i, _ -> val x = i % 24; val y = i / 24; minOf(x, y, 23 - x, 23 - y) == 2 }
+    return ring.count(::isGreen) > ring.size * 0.65
+}
+
+/** Dans les onglets d'objets, chaque case en contient un, même presque blanc (bulle transparente) ou pas encore chargé. */
+internal fun hasThing(pixels: IntArray) = !isPlus(pixels)
+
+/** Faux pour une case vide, le bouton « + » ou « ... » : une seule couleur y domine. */
+private fun hasPet(frame: Frame, box: Box) = hasPet(frame.scaled(box, 24))
+
+internal fun hasPet(pixels: IntArray): Boolean {
+    if (isPlus(pixels)) return false
+    // Le centre seul : le bord d'une case vide peut avoir un liseré et un coin colorés.
+    val center = pixels.filterIndexed { i, _ -> i % 24 in 5..18 && i / 24 in 5..18 }
+    if (center.count { min(it.r, min(it.g, it.b)) >= 212 } > center.size * 0.95) return false
+    val counts = pixels.filter { min(it.r, min(it.g, it.b)) < 212 }
+        .groupingBy { (it.r / 24 shl 8) or (it.g / 24 shl 4) or (it.b / 24) }.eachCount()
+    return (counts.values.maxOrNull() ?: 0) < pixels.size * 0.55
+}
+
+private fun around(boxes: List<Box>): Box {
+    val x = boxes.minOf { it.x }
+    val y = boxes.minOf { it.y }
+    return Box(x, y, boxes.maxOf { it.right } - x, boxes.maxOf { it.bottom } - y)
+}
+
+private fun slots(frame: Frame, boxes: List<Box>): List<Slot> {
+    if (boxes.isEmpty()) return emptyList()
+    val size = boxes.map { it.width }.sorted()[boxes.size / 2]
+    val rows = mutableListOf<MutableList<Box>>()
+    boxes.filter { abs(it.width - size) <= size * 0.12 }.sortedBy { it.y }.forEach { box ->
+        rows.lastOrNull()?.takeIf { abs(it[0].y - box.y) < size / 3 }?.add(box) ?: rows.add(mutableListOf(box))
+    }
+    return rows.flatMap { row ->
+        val y = row.map { it.y }.sorted()[row.size / 2]
+        row.sortedBy { it.x }.map { Box(it.x, y, min(size, frame.width - it.x), min(size, frame.height - y)) }
+    }.map { Slot(it, readBadges(frame, it)) }
+}
+
+/** Zones de pixels voisins qui vérifient [test], avec leur nombre de pixels. */
+private fun components(
+    frame: Frame, zone: Box = Box(0, 0, frame.width, frame.height), test: (Int) -> Boolean,
+): List<Pair<Box, Int>> {
+    val open = BooleanArray(frame.pixels.size)
+    for (y in max(0, zone.y) until min(frame.height, zone.bottom)) for (x in max(0, zone.x) until min(frame.width, zone.right)) {
+        val index = y * frame.width + x
+        open[index] = test(frame.pixels[index])
+    }
+    val stack = IntArray(frame.pixels.size)
+    val result = mutableListOf<Pair<Box, Int>>()
+    for (start in open.indices) {
+        if (!open[start]) continue
+        var top = 0
+        var count = 0
+        var x0 = frame.width; var y0 = frame.height; var x1 = 0; var y1 = 0
+        fun push(index: Int) { if (open[index]) { open[index] = false; stack[top++] = index } }
+        push(start)
+        while (top > 0) {
+            val index = stack[--top]
+            val x = index % frame.width
+            val y = index / frame.width
+            count++
+            x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
+            if (x > 0) push(index - 1)
+            if (x < frame.width - 1) push(index + 1)
+            if (y > 0) push(index - frame.width)
+            if (y < frame.height - 1) push(index + frame.width)
+        }
+        if (count >= 200) result += Box(x0, y0, x1 - x0 + 1, y1 - y0 + 1) to count
+    }
+    return result
+}
+
+internal class Region(val box: Box, val count: Int, val color: Int)
+
+internal fun close(a: Int, b: Int) = abs(a.r - b.r) <= 16 && abs(a.g - b.g) <= 16 && abs(a.b - b.b) <= 16
+
+/** Zones de couleur unie. */
+internal fun flatRegions(frame: Frame): List<Region> {
+    val done = BooleanArray(frame.pixels.size)
+    val stack = IntArray(frame.pixels.size)
+    val result = mutableListOf<Region>()
+    for (start in done.indices) {
+        if (done[start]) continue
+        val seed = frame.pixels[start]
+        var top = 0
+        var count = 0
+        var red = 0L; var green = 0L; var blue = 0L
+        var x0 = frame.width; var y0 = frame.height; var x1 = 0; var y1 = 0
+        fun push(index: Int) {
+            if (done[index]) return
+            if (!close(frame.pixels[index], seed)) return
+            done[index] = true
+            stack[top++] = index
+        }
+        push(start)
+        while (top > 0) {
+            val index = stack[--top]
+            val x = index % frame.width
+            val y = index / frame.width
+            count++
+            frame.pixels[index].let { red += it.r; green += it.g; blue += it.b }
+            x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
+            if (x > 0) push(index - 1)
+            if (x < frame.width - 1) push(index + 1)
+            if (y > 0) push(index - frame.width)
+            if (y < frame.height - 1) push(index + frame.width)
+        }
+        if (count >= 200) result += Region(Box(x0, y0, x1 - x0 + 1, y1 - y0 + 1), count,
+            // La moyenne, car le premier pixel est souvent sur un bord flou.
+            ((red / count).toInt() shl 16) or ((green / count).toInt() shl 8) or (blue / count).toInt())
+    }
+    return result
+}
+
+/** Réduit une case à [size] x [size] pixels, en moyennant les couleurs. Ce qui dépasse de l'image est noir. */
+internal fun Frame.scaled(box: Box, size: Int) = IntArray(size * size) { i ->
+    val x0 = box.x + i % size * box.width / size
+    val y0 = box.y + i / size * box.height / size
+    val x1 = max(x0 + 1, box.x + (i % size + 1) * box.width / size)
+    val y1 = max(y0 + 1, box.y + (i / size + 1) * box.height / size)
+    var r = 0; var g = 0; var b = 0; var n = 0
+    for (y in max(0, y0) until min(height, y1)) for (x in max(0, x0) until min(width, x1)) {
+        pixels[y * width + x].let { r += it.r; g += it.g; b += it.b }
+        n++
+    }
+    if (n == 0) 0 else (r / n shl 16) or (g / n shl 8) or (b / n)
+}
+
+private const val TILE = 72
+private const val MIN_AROUND = 6 // secteurs sur 8
+
+private class Candidate(val kind: Char, val x: Int, val y: Int, val score: Double)
+
+/** Notre étiquette large est-elle posée sur cette case ? Son bord foncé est reconnu à droite, au-delà de la place d'une étroite. */
+private fun ourLabel(frame: Frame, box: Box): Boolean {
+    val zone = labelZone(box)
+    val y = zone.centerY
+    if (y !in 0 until frame.height) return false
+    return (zone.x + zone.width * 85 / 100..zone.right).any { x ->
+        x in 0 until frame.width && listOf(-zone.height / 6, 0, zone.height / 6).all { d ->
+            y + d in 0 until frame.height && close(frame.pixels[(y + d) * frame.width + x], LABEL_EDGE)
+        }
+    }
+}
+
+/** Lit les pastilles M ou N, F et R, toujours dans cet ordre en bas de la case. */
+internal fun readBadges(frame: Frame, box: Box): Badges? {
+    val pixels = frame.scaled(box, TILE)
+    // Le coin de notre étiquette ne compte pas : sa couleur ne doit pas passer pour une pastille.
+    val end = if (ourLabel(frame, box)) TILE * 41 / 100 else TILE * 31 / 100
+    for (y in TILE * 68 / 100 until TILE) for (x in 0 until if (y < TILE * 74 / 100) TILE * 41 / 100 else end) pixels[y * TILE + x] = 0x808080
+    val kinds = CharArray(pixels.size) { badgeKind(pixels[it]) }
+    val found = mutableListOf<Candidate>()
+    val faint = mutableListOf<Candidate>()
+    for (radius in doubleArrayOf(5.0, 6.0, 7.2)) {
+        val reach = radius.toInt()
+        for (cy in (TILE * 0.74).toInt()..(TILE * 0.95).toInt()) for (cx in reach until TILE - reach) {
+            val counts = IntArray(5)
+            var total = 0
+            var light = 0
+            var inner = 0; var innerLight = 0
+            var outer = 0; var outerLight = 0
+            val sectorSize = IntArray(8)
+            val sectorKinds = Array(5) { IntArray(8) }
+            for (dy in -reach..reach) for (dx in -reach..reach) {
+                if (dx * dx + dy * dy > radius * radius || cy + dy >= TILE) continue
+                val index = (cy + dy) * TILE + cx + dx
+                total++
+                val color = pixels[index]
+                val isLight = min(color.r, min(color.g, color.b)) >= 150
+                if (isLight) light++
+                val spread = (dx * dx + dy * dy) / (radius * radius)
+                if (spread <= 0.3) { inner++; if (isLight) innerLight++ }
+                if (spread >= 0.65) { outer++; if (isLight) outerLight++ }
+                val kind = KINDS.indexOf(kinds[index])
+                if (kind >= 0) counts[kind]++
+                if (spread >= 0.5) {
+                    val sector = (if (dx >= 0) 1 else 0) + (if (dy >= 0) 2 else 0) + (if (abs(dx) > abs(dy)) 4 else 0)
+                    sectorSize[sector]++
+                    if (kind >= 0) sectorKinds[kind][sector]++
+                }
+            }
+            // Une pastille contient une lettre blanche ; un pet de la même couleur, non.
+            val lightShare = light / total.toDouble()
+            if (lightShare !in 0.04..0.55) continue
+            // La lettre est au centre. Une patte colorée sur fond blanc fait l'inverse.
+            val centered = innerLight * outer > outerLight * inner
+            KINDS.forEachIndexed { i, kind ->
+                val share = counts[i] / total.toDouble()
+                // La couleur doit faire tout le tour de la lettre.
+                val around = (0 until 8).count { sectorKinds[i][it] >= sectorSize[it] * 0.25 }
+                val candidate = Candidate(kind, cx, cy, share + min(lightShare, 0.3) + radius / TILE)
+                if (share > 0.36 && centered && around >= MIN_AROUND) found += candidate else if (share > 0.12) faint += candidate
+            }
+        }
+    }
+    val peaks = mutableListOf<Candidate>()
+    found.sortedByDescending { it.score }.forEach { c ->
+        if (peaks.none { it.kind == c.kind && abs(it.x - c.x) <= TILE * 0.09 && abs(it.y - c.y) <= TILE * 0.06 }) peaks += c
+    }
+    // Le chapeau violet (accessoire porté) est un bloc plein ; un M n'a que des traits fins.
+    fun solid(c: Candidate) = (c.y - 6..c.y + 2).any { y -> (c.x - 6..c.x + 2).any { x ->
+        (0 until 4).all { dy -> (0 until 5).all { dx ->
+            val i = (y + dy) * TILE + x + dx
+            x >= 0 && x + dx < TILE && y + dy < TILE && min(pixels[i].r, min(pixels[i].g, pixels[i].b)) >= 150
+        } }
+    } }
+    peaks.removeAll { it.kind == 'M' && solid(it) }
+    val growths = listOf(null) + peaks.filter { it.kind in "NOM" }
+    val flies = listOf(null) + peaks.filter { it.kind == 'F' }
+    val rides = listOf(null) + peaks.filter { it.kind == 'R' }
+    var best = emptyList<Candidate>()
+    var bestScore = 0.0
+    for (g in growths) for (f in flies) for (r in rides) {
+        val chain = listOfNotNull(g, f, r)
+        if (chain.isEmpty() || chain.last().x < TILE * 0.62) continue
+        if (chain.zipWithNext().any { (a, b) -> (b.x - a.x) / TILE.toDouble() !in 0.13..0.31 || abs(a.y - b.y) > TILE * 0.09 }) continue
+        val score = chain.sumOf { it.score - 0.35 }
+        if (score > bestScore) { best = chain; bestScore = score }
+    }
+    val letters = best.map { it.kind }
+    // Une pastille à moitié lisible juste à gauche : la variante, donc la value, serait peut-être fausse.
+    val first = best.firstOrNull()
+    if (first == null) {
+        // Au moins deux pastilles douteuses alignées : il y a sans doute des badges illisibles.
+        val doubtful = faint.any { b ->
+            b.kind in "FR" && b.x >= TILE * 0.55 && faint.any { a ->
+                a.kind in (if (b.kind == 'R') "FNOM" else "NOM") &&
+                    (b.x - a.x) / TILE.toDouble() in 0.13..0.25 && abs(a.y - b.y) <= TILE * 0.05
+            }
+        }
+        if (doubtful) return null
+    }
+    if (first != null && first.kind in "FR") {
+        val missing = if (first.kind == 'R') "FNOM" else "NOM"
+        if (faint.any { it.kind in missing && (first.x - it.x) / TILE.toDouble() in 0.13..0.25 && abs(first.y - it.y) <= TILE * 0.05 }) return null
+    }
+    val growth = when {
+        'N' in letters -> Growth.NEON
+        'M' in letters || 'O' in letters -> Growth.MEGA
+        else -> Growth.NORMAL
+    }
+    return Badges(growth, 'F' in letters, 'R' in letters)
+}
+
+private const val KINDS = "FRNOM"
+
+/** Mega est violet (M) dans le trade et orange (O) dans l'inventaire. */
+private fun badgeKind(color: Int): Char {
+    val high = max(color.r, max(color.g, color.b))
+    val low = min(color.r, min(color.g, color.b))
+    if (high < 107 || high == low) return '.'
+    val saturation = (high - low) / high.toDouble()
+    val delta = (high - low).toDouble()
+    val hue = (60 * when (high) {
+        color.r -> (color.g - color.b) / delta
+        color.g -> 2 + (color.b - color.r) / delta
+        else -> 4 + (color.r - color.g) / delta
+    } + 360) % 360
+    return when {
+        saturation >= 0.30 && hue in 62.0..110.0 -> 'N'
+        saturation < 0.36 -> '.'
+        hue in 188.0..225.0 -> 'F'
+        hue in 305.0..348.0 -> 'R'
+        hue in 10.0..38.0 && high > 178 -> 'O'
+        hue in 248.0..285.0 -> 'M'
+        else -> '.'
+    }
+}
+
+/** Empreinte visuelle d'un pet, sans la bande du bas (badges et notre étiquette) ni les coins du haut. */
+@Serializable
+class Fingerprint internal constructor(private val colors: IntArray) {
+    /** 0 pour deux images identiques ; plus c'est grand, plus elles diffèrent. */
+    fun distance(other: Fingerprint): Double {
+        var best = Double.MAX_VALUE
+        // Les bords détectés varient un peu d'une capture à l'autre.
+        for (dy in -SHIFT..SHIFT) for (dx in -SHIFT..SHIFT) best = min(best, distance(other, dx, dy))
+        return best
+    }
+
+    /** Presque rien n'est dessiné : l'image n'était pas encore chargée. */
+    val blank get() = colors.count { it == WHITE } > colors.size * 0.97
+
+    /** La même image que [bright], seulement assombrie par le jeu (case survolée ou choisie). */
+    fun dimmed(bright: Fingerprint): Boolean {
+        val light = colors.maxOf { min(it.r, min(it.g, it.b)) }
+        if (light !in 110..230) return false
+        fun up(v: Int) = min(255, v * 245 / light)
+        val restored = Fingerprint(colors.map {
+            val r = up(it.r); val g = up(it.g); val b = up(it.b)
+            if (min(r, min(g, b)) >= 212) WHITE else (r shl 16) or (g shl 8) or b
+        }.toIntArray())
+        return restored.distance(bright) <= 14
+    }
+
+    private fun distance(other: Fingerprint, dx: Int, dy: Int): Double {
+        var sum = 0
+        var count = 0
+        for (y in SHIFT until (GRID * 0.7).toInt()) for (x in SHIFT until GRID - SHIFT) {
+            if (y < GRID * 0.28 && (x < GRID * 0.5 || x > GRID * 0.68)) continue // cadenas, « x2 », coin coloré
+            val a = colors[y * GRID + x]
+            val b = other.colors[(y + dy) * GRID + x + dx]
+            if (a == WHITE && b == WHITE) continue // le fond commun ne prouve rien
+            sum += abs(a.r - b.r) + abs(a.g - b.g) + abs(a.b - b.b)
+            count++
+        }
+        return if (count == 0) 255.0 else sum / (count * 3.0)
+    }
+
+    companion object {
+        private const val GRID = 24
+        private const val SHIFT = 2
+        private const val WHITE = 0xFFFFFF
+        fun of(frame: Frame, box: Box) = Fingerprint(frame.scaled(box, GRID).map {
+            if (min(it.r, min(it.g, it.b)) >= 212) WHITE else it
+        }.toIntArray())
+    }
+}

@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Version d'essai seulement : remplace le jeu par une capture. -->
+        <activity android:name=".SampleActivity" android:exported="true" android:launchMode="singleTop" android:screenOrientation="sensorLandscape" />
+    </application>
+</manifest>
