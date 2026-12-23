@@ -1,0 +1,40 @@
+# À chaque étiquette « v… » : teste, fabrique l'installateur PC et l'ajoute à la release.
+# L'app Android est ajoutée à la main : elle doit garder toujours la même clé pour pouvoir se mettre à jour.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  pc:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: ./gradlew :core:test :desktop:installDist --console=plain
+      # L'app n'a besoin que d'une petite partie de Java.
+      - run: |
+          "$JAVA_HOME/bin/jlink" --add-modules java.desktop,java.prefs,java.logging,java.xml,jdk.unsupported,jdk.crypto.ec,jdk.localedata --include-locales=fr,en --strip-debug --no-header-files --no-man-pages --output build/java
+          JAVA_HOME="$PWD/build/java" bash outils/construire-exe.sh
+      # L'installateur est essayé pour de vrai : fichiers copiés, puis app lancée et toujours ouverte après 10 secondes.
+      - name: Essayer l'installateur
+        shell: pwsh
+        run: |
+          $d = "$env:RUNNER_TEMP\essai"
+          $p = Start-Process build/exe/Installer-Values-Adopt-Me.exe -ArgumentList "/test",$d -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "code $($p.ExitCode)" }
+          $a = Start-Process "$d\java\bin\javaw.exe" -WorkingDirectory $d -PassThru -ArgumentList "--enable-preview --enable-native-access=ALL-UNNAMED -Djournal=1 -cp app\* fr.shadeleo.petvalues.desktop.MainKt"
+          Start-Sleep 10
+          Get-Content "$env:USERPROFILE\ValuesAdoptMe\donnees\journal.txt"
+          if ($a.HasExited) { throw "l'app s'est fermée : $($a.ExitCode)" }
+          Stop-Process $a.Id
+      - run: gh release create "$GITHUB_REF_NAME" build/exe/Installer-Values-Adopt-Me.exe --draft --title "Values Adopt Me ${GITHUB_REF_NAME#v}" --notes-file .github/release.md
+        env:
+          GH_TOKEN: ${{ github.token }}
