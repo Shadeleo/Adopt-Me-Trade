@@ -123,7 +123,7 @@ class Scanner(
         when {
             !active() || appraiser == null -> forget()
             seen == null -> {}
-            fresh != null || reader != null && reader.progress.get() != progress || grid == null && stabilizing -> read(seen)
+            fresh != null || reader != null && reader.progress.get() != progress || grid == null && stabilizing || grid != null && lost > 0 -> read(seen)
         }
         handler.postDelayed(loop, if (!active()) 250 else if (quiet > 15) 150 else if (grid != null) 12 else 60)
     }

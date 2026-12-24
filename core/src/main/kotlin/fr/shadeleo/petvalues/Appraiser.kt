@@ -36,6 +36,8 @@ class PetLibrary(private val references: List<Pair<String, Fingerprint>>, privat
 data class SlotValue(
     val box: Box, val value: Double?, val print: Fingerprint?, val badges: Badges?,
     val pet: String? = null, val mine: Boolean? = null, val shark: Double? = null, val id: String? = null,
+    /** Cherché assez longtemps sans être reconnu : on montre « ? » au lieu d'une roue sans fin. */
+    val unsure: Boolean = false,
 )
 
 /**
@@ -49,7 +51,7 @@ fun labelZone(slot: Box, narrow: Boolean = false) =
 val SlotValue.narrow get() = badges == null || badges.growth != Growth.NORMAL && badges.fly && badges.ride
 
 /** Vu, mais pas encore reconnu : l'étiquette montre une roue qui tourne. Reconnu mais sans value : une croix. */
-val SlotValue.searching get() = value == null && id == null
+val SlotValue.searching get() = value == null && id == null && !unsure
 
 /** Bord foncé de nos étiquettes. */
 const val LABEL_EDGE = 0x1E2233
@@ -84,8 +86,8 @@ class Appraiser(
 ) {
     private val pets = database?.pets.orEmpty().associateBy { it.id }
 
-    /** Le trade seul, même si le sac est ouvert à côté. */
-    fun readTrade(frame: Frame): Reading? = read(frame, detectTrade(frame))
+    /** Le trade resté visible à côté du sac. Null si le sac en cache un bout : on n'y lirait que des « ? ». */
+    fun readTrade(frame: Frame): Reading? = detectTrade(frame)?.takeIf { it.clear }?.let { read(frame, it) }
 
     fun read(frame: Frame): Reading? = read(frame, detectScreen(frame))
 
@@ -135,7 +137,9 @@ class Appraiser(
     private fun identify(frame: Frame, box: Box, print: Fingerprint, types: Set<String>?): String? {
         val named = library.identify(print)
         if (catalog == null) return named
-        val look = catalog.look(frame, box, types) ?: return named
+        var look = catalog.look(frame, box, types) ?: return named
+        // Dans un trade, la catégorie est inconnue. Sans pastilles, le bas de la case aide aussi à trancher.
+        if (types == null && !look.sure) catalog.look(frame, box, catalog.things)?.takeIf { it.sure }?.let { look = it }
         val id = look.first
         val sure = look.sure || alike(look)
         // Un nom lu dans le jeu pour cette image exacte vaut mieux qu'une hésitation.

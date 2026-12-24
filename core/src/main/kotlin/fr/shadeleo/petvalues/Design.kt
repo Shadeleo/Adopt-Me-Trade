@@ -37,6 +37,8 @@ fun valueTint(shark: Double): Tint {
 }
 
 private fun shade(face: Int, lip: Int) = Tint(OPAQUE or face, OPAQUE or lip)
+/** Un objet que l'app n'a pas reconnu. */
+val UNSURE = shade(0x9AA7B4, 0x5D6975)
 private val GOLD = shade(0xFFC629, 0xD98A00)
 private val STEPS = listOf(shade(0xE5364C, 0x9E1730), shade(0xF0611A, 0xA83A08), shade(0xE08A00, 0x9C5600), shade(0x6FAE12, 0x457508), shade(0x2FAE48, 0x177532))
 
@@ -250,11 +252,12 @@ private const val SMALL = 56.0
 
 /**
  * Place du bandeau, au-dessus du panneau de trade et de ses pseudos, sans jamais toucher les cases.
- * [trade] et [screen] sont dans les mêmes unités. Null s'il n'y a pas la place.
+ * [bag] : le sac ouvert par-dessus, qu'il évite aussi. Tout est dans les mêmes unités. Null s'il n'y a pas la place.
  */
-fun bannerPlace(trade: Box, screen: Box): Box? {
+fun bannerPlace(trade: Box, screen: Box, bag: Box? = null): Box? {
     val unit = trade.width / BANNER_WIDTH
-    val limit = trade.y - 4 * unit
+    // Le haut du sac dépasse un peu de son panneau (titre, bouton fermer).
+    val limit = minOf(trade.y - 4 * unit, if (bag == null) Double.MAX_VALUE else bag.y - bag.width * 0.03)
     val height = listOf(FULL, SMALL).map { it * unit }.firstOrNull { screen.y + it <= limit } ?: return null
     // 8,5 % de la largeur : hauteur du bord du panneau, avec les pseudos et notre contour.
     val y = maxOf(screen.y.toDouble(), trade.y - trade.width * 0.085 - height)

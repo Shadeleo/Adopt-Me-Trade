@@ -17,7 +17,7 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /** Un écran : [scale] convertit les coordonnées Java en vrais pixels (125 %, 150 %...). */
-class ScreenArea(private val robot: Robot, val bounds: Rectangle, val scale: Double) {
+open class ScreenArea(private val robot: Robot, val bounds: Rectangle, val scale: Double) {
     /** L'écran entier qui contient [bounds]. */
     private val whole = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map { it.defaultConfiguration.bounds }
         .firstOrNull { it.contains(bounds) } ?: bounds
@@ -35,9 +35,9 @@ class ScreenArea(private val robot: Robot, val bounds: Rectangle, val scale: Dou
     }
 
     /** Attend au plus [ms] que l'écran change. Le nombre renvoyé augmente à chaque nouvelle image. */
-    fun waitChange(ms: Int): Long = fast.use { it.refresh(ms); it.frames } ?: run { Thread.sleep(ms.toLong()); -System.nanoTime() }
+    open fun waitChange(ms: Int): Long = fast.use { it.refresh(ms); it.frames } ?: run { Thread.sleep(ms.toLong()); -System.nanoTime() }
 
-    private fun capture(zone: Rectangle): Frame {
+    protected open fun capture(zone: Rectangle): Frame {
         val real = Rectangle(((zone.x - whole.x) * scale).roundToInt(), ((zone.y - whole.y) * scale).roundToInt(), (zone.width * scale).roundToInt(), (zone.height * scale).roundToInt())
         return fast.use { it.refresh(0); it.read(real) } ?: classic(zone)
     }
@@ -141,12 +141,11 @@ class LabelOverlay {
     private fun part(since: Long, millis: Int, now: Long) = ((now - since) / 1e6 / millis).coerceIn(0.0, 1.0)
 
     /** Chaque étiquette retrouve la sienne, même déplacée par le défilement ; les nouvelles arrivent en cascade. */
-    private fun follow(values: List<SlotValue>, opening: Boolean): List<Look> {
+    private fun follow(values: List<SlotValue>, opening: Boolean, reading: Reading): List<Look> {
         val now = System.nanoTime()
         val old = looks.groupBy { it.slot.box.x }
-        val room = if (clip != null) room else null
         return values.mapIndexed { i, slot ->
-            val fit = slot.value?.let { room?.of(it) }
+            val fit = if (reading.settling) looks.firstOrNull { it.slot.box == slot.box }?.fit else reading.fit(slot, room)
             val same = old[slot.box.x]?.filter { it.slot.id == slot.id && it.slot.badges == slot.badges || it.slot.box == slot.box }?.minByOrNull { kotlin.math.abs(it.slot.box.y - slot.box.y) }
             if (same == null) {
                 val wait = if (opening) minOf(i, 20) * 14 else 0
@@ -194,7 +193,8 @@ class LabelOverlay {
                         part.translate(0.0, zone.centerY.toDouble()); part.scale(1.0, turn); part.translate(0.0, -zone.centerY.toDouble())
                     }
                     val face = if (flip < 0.5) look.before!! else slot
-                    if (face.value == null) drawMark(part, slot.box, if (face.searching) ((now / 1_000_000 / TURN) % TURNS).toInt() else null)
+                    if (face.unsure) drawLabel(part, slot.box, null, UNSURE, true)
+                    else if (face.value == null) drawMark(part, slot.box, if (face.searching) ((now / 1_000_000 / TURN) % TURNS).toInt() else null)
                     else drawLabel(part, slot.box, face.value, valueTint(face.shark ?: 0.0), slot.narrow)
                     part.dispose()
                 }
@@ -243,7 +243,7 @@ class LabelOverlay {
         scale = area.scale
         clip = reading.grid?.zone
         origin = area.bounds.location
-        looks = follow(values, opening)
+        looks = follow(values, opening, reading)
         fade.go(1.0, false)
         if (!wheels.isRunning && values.any { it.searching }) wheels.start()
         if (window.bounds != zone) window.bounds = zone
@@ -368,11 +368,13 @@ class LiveScanner(
         if (open != null) {
             if (follow(target!!, open)) return
             bag = null
+            // Le trade derrière est plus grand que le sac : relire seulement la place du sac le montrerait coupé.
+            target = null
             last = null
             lastPixels = null
         }
         // Pendant un trade, le sac peut s'ouvrir à côté ou par-dessus : on vérifie de temps en temps.
-        if (target != null && last?.trade != null && System.nanoTime() - searchedAt > 1_000_000_000) {
+        if (target != null && last?.trade != null && System.nanoTime() - searchedAt > if (alike) 1_000_000_000 else 200_000_000) {
             searchedAt = System.nanoTime()
             find(onlyBag = true)?.let { target = it; stabilizer.reset(); last = null; lastPixels = null; goodPixels = null }
         }
@@ -545,6 +547,11 @@ class LiveScanner(
             lastPixels = null
             return null
         }
+        if (screen is GameScreen.Trade && cut(goal.screen, frame, corner, screen.area)) {
+            target = null // on n'en voit qu'un bout : on recherche sur tout l'écran
+            last = null
+            return null
+        }
         val reading = current.read(frame, screen)?.moved(corner.x, corner.y)
         last = reading
         if (reading != null) goodPixels = pixels
@@ -554,6 +561,13 @@ class LiveScanner(
             goal.zone = seen
         }
         return reading
+    }
+
+    /** Le trade touche le bord de l'image lue, sans que ce soit le bord de l'écran. */
+    private fun cut(screen: ScreenArea, frame: Frame, corner: Point, area: Box): Boolean {
+        val width = screen.bounds.width * screen.scale; val height = screen.bounds.height * screen.scale
+        return area.x <= 1 && corner.x > 2 || area.y <= 1 && corner.y > 2 ||
+            area.right >= frame.width - 1 && corner.x + frame.width < width - 3 || area.bottom >= frame.height - 1 && corner.y + frame.height < height - 3
     }
 
     private fun changed(a: IntArray, b: IntArray): Double {

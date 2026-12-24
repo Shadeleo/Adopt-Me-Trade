@@ -9,7 +9,7 @@ import android.view.View
 import fr.shadeleo.petvalues.*
 
 /** Ce qui est posé sur le jeu. [room] : value encore possible quand le sac est ouvert depuis un trade. */
-data class Overlay(val reading: Reading? = null, val room: Room? = null, val summary: TradeSummary? = null, val alert: String? = null, val system: ValueSystem = ValueSystem.SHARK)
+data class Overlay(val reading: Reading? = null, val room: Room? = null, val summary: TradeSummary? = null, val alert: String? = null, val system: ValueSystem = ValueSystem.SHARK, val spot: BannerSpot.Spot? = null)
 
 /** Dessine les values sur le jeu. La fenêtre laisse passer tous les appuis. */
 class LabelView(context: Context) : View(context) {
@@ -31,12 +31,14 @@ class LabelView(context: Context) : View(context) {
         val turn = (SystemClock.uptimeMillis() / TURN % TURNS).toInt()
         for (slot in reading.labels) {
             val value = slot.value
-            if (value != null) overlay.room?.let { pen.slotBorder(slot.box, it.of(value).border()) }
+            reading.fit(slot, overlay.room)?.let { pen.slotBorder(slot.box, it.border()) }
             val narrow = labelZone(slot.box, true)
             if (value != null) {
                 val zone = labelZone(slot.box, slot.narrow)
                 val text = shortAmount(value); val paint = valueTint(slot.shark ?: 0.0)
                 stamp(canvas, zone, text, paint) { label(zone.width.toDouble(), zone.height.toDouble(), text, paint, narrow.width.toDouble()) }
+            } else if (slot.unsure) {
+                stamp(canvas, narrow, "?", UNSURE) { label(narrow.width.toDouble(), narrow.height.toDouble(), "?", UNSURE, narrow.width.toDouble()) }
             } else {
                 val side = minOf(narrow.width, narrow.height).toDouble()
                 stamp(canvas, narrow, if (slot.searching) "roue$turn" else "croix", null) { move(0.0, narrow.height - side); mark(side, turn.takeIf { slot.searching }) }
@@ -44,7 +46,7 @@ class LabelView(context: Context) : View(context) {
         }
         reading.trade?.let { pen.tradeFrame(tradePanel(reading.area), frameColor(it.verdict)) }
         overlay.summary?.let { summary ->
-            val place = bannerPlace(reading.area, Box(0, 0, origin[0] + width, origin[1] + height)) ?: return@let
+            val place = bannerPlace(overlay.spot?.trade ?: reading.area, Box(0, 0, origin[0] + width, origin[1] + height), overlay.spot?.bag) ?: return@let
             pen.keep { pen.move(place.x.toDouble(), place.y.toDouble()); pen.banner(place.width.toDouble(), place.height.toDouble(), summary, overlay.alert, overlay.system) }
         }
         canvas.restore()

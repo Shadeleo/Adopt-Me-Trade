@@ -9,3 +9,5 @@ Les values et les images sont déjà dans les deux apps : rien à ajouter. Même
 **Plus simple sur Android :** un seul bouton « Jouer », qui ouvre Roblox. Les values sont prêtes plus vite et les chiffres sont plus grands.
 
 **Corrigé sur Android :** les values pouvaient ne jamais apparaître quand le téléphone passait en paysage. La bulle se range au bord et le panneau se replie seul pour ne plus cacher les pets.
+
+**Trades corrigés (PC et mobile) :** ouvrir l'inventaire n'efface plus les values du trade. Tes pets sont entourés de rouge quand tu perds, dans le trade comme dans l'inventaire. Le bandeau reste au-dessus et ne passe plus sur le trade. Un objet inconnu affiche « ? » au bout de deux secondes au lieu de charger sans fin.

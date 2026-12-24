@@ -433,9 +433,10 @@ fun main() = SwingUtilities.invokeLater {
     // Un pet.bd mis à jour est repris tout seul, sans toucher au bouton.
     Timer(10_000) { if (modified(file).let { it != null && it != stamp }) load() }.start()
 
-    val memory = TradeMemory()
+    val memory = TradeMemory(); val searching = Searching()
     LiveScanner({ appraiser }, areas = ::allScreens, active = { controller.enabled && robloxIsRunningCached() },
-        watching = { memory.waiting }, isGame = ::showsRoblox, memory = SeenMemory(folder.resolve("images-vues.bin")), onUnknown = Unknowns(folder.resolve("inconnus"))::keep) { area, reading ->
+        watching = { memory.waiting }, isGame = ::showsRoblox, memory = SeenMemory(folder.resolve("images-vues.bin")), onUnknown = Unknowns(folder.resolve("inconnus"))::keep) { area, seen ->
+        val reading = searching.update(seen, System.nanoTime() / 1_000_000)
         current = if (area != null && reading != null) area to reading else null
         shown.set(current.takeIf { controller.enabled })
         val waiting = memory.update(reading, System.nanoTime() / 1_000_000)

@@ -16,13 +16,21 @@ internal fun drawBanner(graphics: Graphics, width: Int, height: Int, summary: Tr
 class TradeDisplay(private val banner: TradeBanner = TradeBanner()) {
     val window get() = banner.window
     private val watch = TradeWatch()
+    private val spot = BannerSpot()
+    private var seenAt = 0L
 
     /** [waiting] : le trade en cours quand [reading] est le sac ouvert pour choisir un pet. */
     fun update(area: ScreenArea?, reading: Reading?, system: ValueSystem, visible: Boolean = true, waiting: Reading? = null) {
         if (reading?.settling == true && reading.trade != null) return // le bandeau garde son dernier résultat sûr
         val alert = watch.update(waiting ?: reading, System.nanoTime() / 1_000_000)
         val summary = (waiting ?: reading)?.summary(system)
-        if (area != null && reading != null && summary != null && visible) banner.show(area, reading.area, summary, alert, system) else banner.hide()
+        if (area != null && reading != null && summary != null && visible) {
+            seenAt = System.nanoTime()
+            banner.show(area, spot.update(reading, waiting), summary, alert, system)
+        } else {
+            banner.hide()
+            if (System.nanoTime() - seenAt > TradeMemory.GAP * 1_000_000) spot.reset()
+        }
         last = summary to alert
     }
 
@@ -74,13 +82,13 @@ class TradeBanner {
         if (now != hovered) { hovered = now; canvas.repaint() }
     }
 
-    fun show(area: ScreenArea, trade: Box, summary: TradeSummary, alert: String?, system: ValueSystem) {
-        val zone = Rectangle(
-            area.bounds.x + (trade.x / area.scale).roundToInt(), area.bounds.y + (trade.y / area.scale).roundToInt(),
-            (trade.width / area.scale).roundToInt(), (trade.height / area.scale).roundToInt(),
+    fun show(area: ScreenArea, spot: BannerSpot.Spot, summary: TradeSummary, alert: String?, system: ValueSystem) {
+        fun java(box: Box) = Box(
+            area.bounds.x + (box.x / area.scale).roundToInt(), area.bounds.y + (box.y / area.scale).roundToInt(),
+            (box.width / area.scale).roundToInt(), (box.height / area.scale).roundToInt(),
         )
         val screen = area.bounds
-        val place = bannerPlace(Box(zone.x, zone.y, zone.width, zone.height), Box(screen.x, screen.y, screen.width, screen.height))?.let { Rectangle(it.x, it.y, it.width, it.height) } ?: return hide()
+        val place = bannerPlace(java(spot.trade), Box(screen.x, screen.y, screen.width, screen.height), spot.bag?.let(::java))?.let { Rectangle(it.x, it.y, it.width, it.height) } ?: return hide()
         val old = window.bounds
         // Un pixel d'écart entre deux lectures ne doit pas faire trembler le bandeau.
         val still = window.isVisible && abs(old.x - place.x) <= 3 && abs(old.y - place.y) <= 3 && abs(old.width - place.width) <= 3

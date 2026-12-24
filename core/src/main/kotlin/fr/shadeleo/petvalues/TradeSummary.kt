@@ -39,30 +39,110 @@ fun Reading.room(): Room? {
     return Room(offered - given, offered * 0.10)
 }
 
+/** Certain que tu perds : un objet inconnu de ton côté ne peut qu'aggraver, un inconnu en face pourrait tout changer. */
+val Reading.losing: Boolean get() {
+    if (trade == null) return false
+    if (trade.verdict == Verdict.LOSE) return true
+    val (mine, theirs) = labels.partition { it.mine == true }
+    return theirs.none { it.value == null } && mine.sumOf { it.value ?: 0.0 } * 0.95 > theirs.sumOf { it.value ?: 0.0 }
+}
+
+/** Couleur de la bordure d'une case. Dans le trade : rouge sur tes pets si tu perds. Dans le sac : ce que donnerait l'ajout de ce pet. */
+fun Reading.fit(slot: SlotValue, room: Room?): Fit? =
+    if (trade != null) Fit.BAD.takeIf { slot.mine == true && losing } else slot.value?.let { room?.of(it) }
+
 /** Retient le trade en cours pendant que le sac est ouvert pour choisir un pet. */
 class TradeMemory {
     @Volatile private var trade: Reading? = null
     val waiting get() = trade != null
-    private var seenAt = 0L
+    /** Depuis quand ni trade ni sac ne sont à l'écran. Un écran immobile n'envoie aucune lecture : ce silence ne compte pas. */
+    private var goneAt: Long? = null
+    private var blurredAt: Long? = null
+    private var beside: Reading? = null
 
     /** Le trade en attente si [reading] est un sac ouvert depuis un trade, sinon null. */
     fun update(reading: Reading?, now: Long): Reading? {
-        if (trade != null && now - seenAt > GAP) trade = null
+        if (now - (goneAt ?: now) > GAP) { trade = null; blurredAt = null; beside = null }
+        goneAt = if (reading == null) goneAt ?: now else null
         if (reading == null) return null
-        reading.behind?.let { trade = it }
         if (reading.trade != null) {
-            if (!reading.settling) trade = reading
-            seenAt = now
+            beside = null
+            val before = trade
+            when {
+                reading.settling -> {}
+                // Le sac qui s'ouvre cache le trade un instant : ces « ? » ne remplacent pas des values déjà lues.
+                before != null && reading.blurs(before) && now - (blurredAt ?: now.also { blurredAt = it }) < HIDING -> {}
+                else -> { trade = reading; blurredAt = null }
+            }
             return null
         }
-        if (trade != null) seenAt = now
+        val before = trade ?: return null
+        blurredAt = null
+        // Trade encore visible à côté du sac : repris seulement s'il est entier, au même endroit, et lu deux fois pareil.
+        val next = reading.behind
+        if (next != null && next !== beside) {
+            val sure = next.labels.none { it.value == null } && near(next.area, before.area)
+            if (sure && beside?.offers() == next.offers()) trade = next
+            beside = next.takeIf { sure }
+        }
         return trade
+    }
+
+    private fun Reading.offers() = labels.map { listOf(it.id ?: it.pet, it.badges, it.mine, it.value) }
+    private fun near(a: Box, b: Box) = (b.width / 40).let { gap -> abs(a.x - b.x) <= gap && abs(a.y - b.y) <= gap && abs(a.width - b.width) <= gap }
+
+    /** Vrai si des pets connus de [before] sont devenus illisibles. Un pet simplement retiré ne compte pas. */
+    private fun Reading.blurs(before: Reading): Boolean {
+        if (labels.isEmpty()) return before.labels.isNotEmpty()
+        return labels.count { it.value == null } > before.labels.count { it.value == null } &&
+            before.labels.any { old -> old.value != null && labels.none { it.value != null && abs(it.box.x - old.box.x) < 9 && abs(it.box.y - old.box.y) < 9 } }
     }
 
     companion object {
         /** Temps laissé au jeu pour passer du trade au sac, et l'inverse. */
         const val GAP = 2_500L
+        /** Temps pendant lequel un trade devenu illisible est sans doute caché par le sac qui s'ouvre. */
+        const val HIDING = 1_500L
     }
+}
+
+/** Un objet du trade cherché plus de deux secondes sans succès montre « ? » : la roue veut dire « ça charge », rien d'autre. */
+class Searching {
+    private var since = mapOf<Box, Long>()
+
+    fun update(reading: Reading?, now: Long): Reading? {
+        if (reading?.trade == null) { since = emptyMap(); return reading }
+        since = reading.labels.filter { it.searching }.associate { slot ->
+            slot.box to (since.entries.firstOrNull { (box, _) -> abs(box.x - slot.box.x) < 9 && abs(box.y - slot.box.y) < 9 }?.value ?: now)
+        }
+        if (since.isEmpty()) return reading
+        return reading.copy(labels = reading.labels.map { slot -> if (since[slot.box]?.let { now - it >= LONG } == true) slot.copy(unsure = true) else slot })
+    }
+
+    companion object { const val LONG = 2_000L }
+}
+
+/**
+ * Où poser le bandeau. Il reste au-dessus du trade, même quand le sac est ouvert, et ne descend jamais dedans
+ * si le haut du trade est caché un instant.
+ */
+class BannerSpot {
+    /** [bag] : le sac ouvert, que le bandeau ne doit pas couvrir non plus. */
+    data class Spot(val trade: Box, val bag: Box?)
+    private var trade: Box? = null
+
+    fun update(reading: Reading, waiting: Reading?): Spot {
+        val seen = (waiting ?: reading).area
+        val before = trade
+        // Même largeur, mais un haut plus bas : c'est le même trade, à moitié caché.
+        val cut = before != null && abs(seen.x - before.x) <= before.width / 40 && abs(seen.width - before.width) <= before.width / 40 &&
+            seen.y > before.y && seen.bottom <= before.bottom + before.width / 40
+        val place = if (cut) before else seen
+        trade = place
+        return Spot(place, reading.area.takeIf { waiting != null })
+    }
+
+    fun reset() { trade = null }
 }
 
 fun Reading.summary(system: ValueSystem): TradeSummary? {

@@ -30,6 +30,8 @@ class PopupService : Service() {
     private var labels: LabelView? = null
     private var reading: Reading? = null
     private val memory = TradeMemory()
+    private val searching = Searching()
+    private val spot = BannerSpot()
     private val watch = TradeWatch()
     private val excel by lazy { ExcelFile(this) }
     private var picker: PetPicker? = null
@@ -159,13 +161,22 @@ class PopupService : Service() {
         refresh()
     }
 
-    private fun show(next: Reading?) {
-        reading = next
+    private var seen: Reading? = null
+    private val again = Runnable { show(seen) }
+
+    private fun show(raw: Reading?) {
         val now = android.os.SystemClock.elapsedRealtime()
+        seen = raw
+        val next = searching.update(raw, now)
+        reading = next
+        // L'écran peut ne plus bouger : la roue doit quand même finir par laisser la place à « ? ».
+        main.removeCallbacks(again)
+        if (next?.trade != null && next.labels.any { it.searching }) main.postDelayed(again, Searching.LONG + 50)
         val waiting = memory.update(next, now)
         val alert = watch.update(waiting ?: next, now)
         val summary = (waiting ?: next)?.summary(state.system)
-        labels?.overlay = Overlay(next, waiting?.room(), summary.takeIf { state.banner && next != null }, alert, state.system)
+        labels?.overlay = Overlay(next, waiting?.room(), summary.takeIf { state.banner && next != null }, alert, state.system,
+            next?.takeIf { it.trade != null || waiting != null }?.let { spot.update(it, waiting) } ?: null.also { if (next == null && !memory.waiting) spot.reset() })
         state = state.copy(trade = summary.takeIf { next != null })
         refresh()
     }
@@ -209,7 +220,7 @@ class PopupService : Service() {
         PopupKey.BANNER -> {
             state = state.copy(banner = !state.banner)
             prefs.edit().putBoolean("banner", state.banner).apply()
-            show(reading)
+            show(seen)
         }
         PopupKey.RELOAD -> {
             update()

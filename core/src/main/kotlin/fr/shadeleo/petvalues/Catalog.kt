@@ -37,6 +37,9 @@ class Catalog(images: List<CatalogImage>) {
         Pet(image.id, image.type, shapes, vague(false), vague(true), image.pixels)
     }.collect(java.util.stream.Collectors.toList())
 
+    /** Toutes les catégories, sauf les pets. */
+    val things = images.map { it.type }.toSet() - PETS
+
     /** Les meilleurs candidats ; plus le score est petit, plus l'image est proche. */
     fun nearest(frame: Frame, box: Box, count: Int = 2, types: Set<String>? = null): List<Match> =
         nearest(Tile(frame.scaled(box, GRID)), count, types)

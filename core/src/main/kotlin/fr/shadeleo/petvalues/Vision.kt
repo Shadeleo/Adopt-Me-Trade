@@ -38,7 +38,8 @@ data class Slot(val box: Box, val badges: Badges?, val covered: Boolean = false,
 sealed interface GameScreen {
     /** Zone occupée par le trade ou l'inventaire. */
     val area: Box
-    data class Trade(val left: List<Slot>, val right: List<Slot>, override val area: Box) : GameScreen
+    /** [clear] : rien ne passe devant, pas même devant une case vide. */
+    data class Trade(val left: List<Slot>, val right: List<Slot>, override val area: Box, val clear: Boolean = true) : GameScreen
     data class Inventory(val slots: List<Slot>, val petsTab: Boolean, override val area: Box, val grid: Grid? = null,
         /** Catégories d'objets de l'onglet ouvert, null si tout est possible. */
         val types: Set<String>? = null) : GameScreen
@@ -77,6 +78,7 @@ private fun detectTrade(frame: Frame, regions: List<Region>): GameScreen.Trade? 
         val size = sizes[sizes.size / 2]
         // Une bulle peut cacher le bas d'une des grilles : elles ont la même hauteur.
         val height = max(left.box.height, right.box.height)
+        var clear = true
         // Toutes les cases sont lues par calcul : même cachée par la coche verte, aucune n'est oubliée.
         fun cells(panel: Region): List<Slot> {
             val gap = (panel.box.width - 3 * size) / 4.0
@@ -85,6 +87,8 @@ private fun detectTrade(frame: Frame, regions: List<Region>): GameScreen.Trade? 
                 Box((panel.box.x + gap + i % 3 * (size + gap)).roundToInt(), (panel.box.y + gap + i / 3 * (size + gap)).roundToInt(), size, size)
             }.filter { it.bottom <= frame.height && it.right <= frame.width }
             val slots = mutableListOf<Slot>()
+            // La cloche du jeu et sa pastille mordent souvent sur le bas de la grille : ce trait-là ne compte pas.
+            if (boxes.take(9).withIndex().any { (i, box) -> covered(frame, box, gap, panel.color, tick = false, foot = i < 6) }) clear = false
             for (box in boxes) {
                 if (emptyTop(frame, box)) break // les pets se rangent dans l'ordre : rien après une case vide
                 val covered = covered(frame, box, gap, panel.color)
@@ -96,7 +100,7 @@ private fun detectTrade(frame: Frame, regions: List<Region>): GameScreen.Trade? 
             }
             return slots
         }
-        return GameScreen.Trade(cells(left), cells(right), around(listOf(left.box, right.box)))
+        return GameScreen.Trade(cells(left), cells(right), around(listOf(left.box, right.box)), clear)
     }
     return null
 }
@@ -125,14 +129,15 @@ private fun emptyTop(frame: Frame, box: Box): Boolean {
     return ys.all { y -> xs.all { x -> close(frame.pixels[y * frame.width + x], first) } }
 }
 
-/** Vrai si une fiche ou une bulle passe sur le cadre de la case : un badge pourrait être caché. */
-private fun covered(frame: Frame, box: Box, gap: Double, color: Int): Boolean {
+/** Vrai si une fiche ou une bulle passe sur le cadre de la case : un badge pourrait être caché. Sans [tick], la coche verte « accepté » ne compte pas. */
+private fun covered(frame: Frame, box: Box, gap: Double, color: Int, tick: Boolean = true, foot: Boolean = true): Boolean {
     val half = max(1, (gap / 2).roundToInt())
-    fun hidden(x: Int, y: Int) = x in 0 until frame.width && y in 0 until frame.height && !close(frame.pixels[y * frame.width + x], color)
+    fun hidden(x: Int, y: Int) = x in 0 until frame.width && y in 0 until frame.height &&
+        frame.pixels[y * frame.width + x].let { !close(it, color) && (tick || !isGreen(it)) }
     val steps = 1..9
     val sides = listOf(
         steps.count { hidden(box.x - half, box.y + it * box.height / 10) }, steps.count { hidden(box.right + half - 1, box.y + it * box.height / 10) },
-        steps.count { hidden(box.x + it * box.width / 10, box.bottom + half - 1) },
+        if (foot) steps.count { hidden(box.x + it * box.width / 10, box.bottom + half - 1) } else 0,
     )
     return sides.any { it >= 2 }
 }
@@ -165,11 +170,19 @@ private fun detectBackpack(frame: Frame, regions: List<Region>): GameScreen.Inve
         val columns = tabs.groupBy { (it.x - left + active.width / 2) / active.width }
         if (tabs.size < 6 || columns.keys != setOf(0, 1)) continue
         val tabArea = around(tabs)
-        val panel = regions.filter { it.box.contains(tabArea) || it.box.x <= tabArea.x && it.box.right > tabArea.right }
+        // Le fond gris du trade peut dépasser derrière le sac : le bon fond est le plus petit qui porte des cases.
+        fun beside(panel: Region) = squares(frame, Box(tabArea.right, tabArea.y - active.height, panel.box.right - tabArea.right, panel.box.bottom - tabArea.y + active.height), panel.color)
+            .filter { it.width in active.width..active.width * 2 }
+        val panels = regions.filter { it.box.contains(tabArea) || it.box.x <= tabArea.x && it.box.right > tabArea.right }
             .filter { it.box.x <= tabArea.x && it.box.y <= tabArea.y && it.box.bottom >= tabArea.centerY && it.box.width > tabArea.width * 2.5 && it.box.width < tabArea.width * 6 }
-            .minByOrNull { it.box.width * it.box.height } ?: continue
-        val grid = Box(tabArea.right, tabArea.y - active.height, panel.box.right - tabArea.right, panel.box.bottom - tabArea.y + active.height)
-        val squares = squares(frame, grid, panel.color).filter { it.width in active.width..active.width * 2 }
+            .sortedBy { it.box.width * it.box.height }
+        // Du même gris, le trade et le sac peuvent se coller en un seul fond trop large : on y découpe la place du sac.
+        val glued = regions.filter { it.box.contains(tabArea) && it.box.width >= tabArea.width * 6 }.map {
+            val x = tabArea.x - tabArea.width / 10; val y = max(it.box.y, tabArea.y - tabArea.width * 6 / 10)
+            Region(Box(x, y, min(it.box.right, tabArea.x + tabArea.width * 4) - x, it.box.bottom - y), it.count, it.color)
+        }
+        val panel = panels.firstOrNull { beside(it).isNotEmpty() } ?: glued.firstOrNull { beside(it).size >= 4 } ?: panels.firstOrNull() ?: continue
+        val squares = beside(panel)
         val petsTab = active.x > left + active.width / 2 && active.y < tabs.minOf { it.y } + active.height / 2
         val row = ((active.y - tabs.minOf { it.y }) / (active.width * 0.786)).roundToInt()
         val index = row * 2 + if (active.x > left + active.width / 2) 1 else 0
