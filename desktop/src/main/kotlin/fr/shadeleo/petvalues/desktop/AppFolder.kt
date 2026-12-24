@@ -1,9 +1,11 @@
 package fr.shadeleo.petvalues.desktop
 
+import fr.shadeleo.petvalues.DatabaseStore
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 
 /** Dossier des données du joueur, dans son dossier personnel. Celles d'une ancienne version y sont copiées une fois. */
@@ -15,6 +17,28 @@ fun dataFolder(home: Path = Path.of(System.getProperty("user.home")), old: Path?
         if (Files.exists(from) && !Files.exists(to)) Files.copy(from, to)
     }
     return folder
+}
+
+/**
+ * Version du Microsoft Store : son dossier [bundled] ne peut pas être modifié, donc les values fournies sont copiées dans [folder].
+ * Des values plus récentes, prises avec le bouton de mise à jour, ne sont jamais remplacées.
+ */
+fun copyBundled(bundled: Path, folder: Path) {
+    val given = DatabaseStore(bundled.resolve("pet.bd")).load() ?: return
+    val present = try { DatabaseStore(folder.resolve("pet.bd")).load() } catch (_: Exception) { null } // abîmées : on les remplace
+    if (present != null && present.fetchedAtMillis >= given.fetchedAtMillis) return
+    val images = Files.createDirectories(folder.resolve("images-pets"))
+    // Les images d'abord, l'index ensuite, les values en dernier : une copie coupée reprend au prochain lancement.
+    Files.list(bundled.resolve("images-pets")).use { all ->
+        all.sorted(compareBy { it.fileName.toString() == "index.json" }).forEach { replace(it, images.resolve(it.fileName.toString())) }
+    }
+    replace(bundled.resolve("pet.bd"), folder.resolve("pet.bd"))
+}
+
+private fun replace(from: Path, to: Path) {
+    val part = to.resolveSibling("${to.fileName}.part")
+    Files.copy(from, part, StandardCopyOption.REPLACE_EXISTING)
+    Files.move(part, to, StandardCopyOption.REPLACE_EXISTING)
 }
 
 /** Une seule app à la fois : un deuxième lancement montre simplement celle qui tourne déjà. */

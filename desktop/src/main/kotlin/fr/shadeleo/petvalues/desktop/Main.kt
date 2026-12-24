@@ -244,6 +244,8 @@ fun main() = SwingUtilities.invokeLater {
     val controller = PopupController(Preferences.userRoot().node("fr/shadeleo/petvalues"))
     controller.onQuit = { exitProcess(0) }
     Timer(400) { if (instance.called()) { controller.show(true); controller.expand(true) } }.start()
+    val bundled = System.getProperty("paquet")?.let(Path::of) // seulement dans la version du Microsoft Store
+    if (bundled != null) try { copyBundled(bundled, folder) } catch (error: java.io.IOException) { System.err.println("Values non copiées : $error") }
     // pet.bd : à côté de l'app si elle est lancée depuis le projet, sinon dans son dossier.
     val file = listOf(Path.of("pet.bd"), folder.resolve("pet.bd")).let { all -> all.firstOrNull(Files::exists) ?: all.last() }
     val downloads = Path.of(System.getProperty("user.home"), "Downloads")
@@ -266,7 +268,7 @@ fun main() = SwingUtilities.invokeLater {
     }
     fetchData()
     // Les pets déjà reconnus, fournis avec l'app : seulement au premier lancement.
-    val given = Path.of("mes-pets.json"); val learned = folder.resolve("mes-pets.json")
+    val given = (bundled ?: Path.of("")).resolve("mes-pets.json"); val learned = folder.resolve("mes-pets.json")
     if (Files.exists(given) && !Files.exists(learned)) Files.copy(given, learned)
     val store = DatabaseStore(file)
     var mine = MyPets(folder.resolve("mes-pets.json"))

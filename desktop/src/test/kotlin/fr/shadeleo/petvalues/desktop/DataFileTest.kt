@@ -66,4 +66,23 @@ class DataFileTest {
         println("vraies données : ${pets.size} pets et objets, ${images.size} images")
         assertTrue(pets.size > 2000 && images.size > 2000)
     }
+
+    @Test fun versionDuStore() {
+        val bundled = Files.createDirectories(folder.resolve("paquet/images-pets")).parent
+        val mine = Files.createDirectories(folder.resolve("moi"))
+        fun save(where: Path, date: Long, value: Double) = DatabaseStore(where.resolve("pet.bd"))
+            .save(PetDatabase("essai", date, listOf(PetEntry("A", "A", null, listOf(VariantValue(system = ValueSystem.SHARK, value = value))))))
+        fun value() = DatabaseStore(mine.resolve("pet.bd")).load()!!.pets.single().values.single().value
+        for (name in listOf("a.png", "index.json")) Files.writeString(bundled.resolve("images-pets/$name"), "x")
+        save(bundled, 10, 2.0)
+        copyBundled(bundled, mine)
+        assertEquals(2.0, value())
+        assertEquals(2, Files.list(mine.resolve("images-pets")).use { it.count() })
+        save(mine, 20, 3.0); copyBundled(bundled, mine) // mise à jour prise avec le bouton : gardée
+        assertEquals(3.0, value())
+        save(bundled, 30, 4.0); copyBundled(bundled, mine) // nouvelle version de l'app
+        assertEquals(4.0, value())
+        Files.writeString(mine.resolve("pet.bd"), "abîmé"); copyBundled(bundled, mine)
+        assertEquals(4.0, value())
+    }
 }
