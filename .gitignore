@@ -8,7 +8,7 @@ local.properties
 *.apk
 *.exe
 
-# Values et images Elvebredd : usage personnel, jamais sur GitHub
+# Base de travail de ce PC : seule son archive, Values-Adopt-Me-donnees.zip, est publiée
 pet.bd
 images-pets/
 

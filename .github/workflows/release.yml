@@ -30,9 +30,11 @@ jobs:
           $d = "$env:RUNNER_TEMP\essai"
           $p = Start-Process build/exe/Installer-Values-Adopt-Me.exe -ArgumentList "/test",$d -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "code $($p.ExitCode)" }
+          if (!(Test-Path "$d\pet.bd") -or (Get-ChildItem "$d\images-pets").Count -lt 2000) { throw "values absentes" }
           $a = Start-Process "$d\java\bin\javaw.exe" -WorkingDirectory $d -PassThru -ArgumentList "--enable-preview --enable-native-access=ALL-UNNAMED -Djournal=1 -cp app\* fr.shadeleo.petvalues.desktop.MainKt"
           Start-Sleep 10
           Get-Content "$env:USERPROFILE\ValuesAdoptMe\donnees\journal.txt"
+          if (!(Test-Path "$env:USERPROFILE\ValuesAdoptMe\donnees\mes-pets.json")) { throw "pets reconnus absents" }
           if ($a.HasExited) { throw "l'app s'est fermée : $($a.ExitCode)" }
           Stop-Process $a.Id
       - run: gh release create "$GITHUB_REF_NAME" build/exe/Installer-Values-Adopt-Me.exe --draft --title "Values Adopt Me ${GITHUB_REF_NAME#v}" --notes-file .github/release.md

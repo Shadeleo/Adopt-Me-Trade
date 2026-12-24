@@ -12,6 +12,8 @@ class LabelStabilizer {
     private var tracks = mutableListOf<Track>()
     private var last: Reading? = null
     private var missedScreens = 0
+    /** Vrai si la dernière lecture contredit ce qui est affiché : il faut relire tout de suite pour trancher. */
+    val doubtful get() = tracks.any { it.missed > 0 || it.unknown > 0 }
 
     /** [reading] est null si rien n'a été trouvé. Renvoie ce qu'il faut afficher, ou null s'il faut tout enlever. */
     fun update(reading: Reading?): Reading? {

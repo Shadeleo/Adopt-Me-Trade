@@ -2,4 +2,4 @@
 
 **Android (téléphone et tablette)** : `Values-Adopt-Me.apk`. Testé sur un téléphone simulé avec des captures du jeu, pas encore dans Roblox. Si tu as installé la version 0.2.0, désinstalle-la d'abord : l'app a maintenant sa propre clé.
 
-Les values ne sont pas fournies : sans ta propre base, l'app n'affiche aucune value. Voir le [README](https://github.com/Shadeleo/Adopt-Me-Trade#les-values-ne-sont-pas-fournies).
+Les values et les images sont déjà dans les deux apps : rien à ajouter. Même design sur PC et sur mobile.

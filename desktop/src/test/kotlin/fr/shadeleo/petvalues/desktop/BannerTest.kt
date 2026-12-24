@@ -1,23 +1,22 @@
 package fr.shadeleo.petvalues.desktop
 
 import fr.shadeleo.petvalues.*
-import java.awt.Rectangle
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.*
 
 class BannerTest {
-    private val screen = Rectangle(0, 0, 1440, 900)
+    private val screen = Box(0, 0, 1440, 900)
 
     @Test fun jamaisSurLesCasesNiHorsDeLEcran() {
         for (y in 0..500 step 7) {
-            val trade = Rectangle(400, y, 610, 252)
+            val trade = Box(400, y, 610, 252)
             val place = bannerPlace(trade, screen) ?: continue
-            assertTrue(screen.contains(place) && place.maxY <= trade.y, "$y : $place")
+            assertTrue(place.x >= 0 && place.right <= screen.right && place.y >= 0 && place.bottom <= trade.y, "$y : $place")
         }
-        assertNull(bannerPlace(Rectangle(400, 30, 610, 252), screen))
-        assertEquals(Rectangle(400, 306 - 51 - 92, 600, 92), bannerPlace(Rectangle(400, 306, 600, 252), screen)!!.also { println(it) }.let { Rectangle(it.x, it.y, it.width, it.height) })
+        assertNull(bannerPlace(Box(400, 30, 610, 252), screen))
+        assertEquals(Box(400, 306 - 51 - 92, 600, 92), bannerPlace(Box(400, 306, 600, 252), screen))
     }
 
     @Test fun images() {

@@ -34,7 +34,7 @@ class Scanner(
     private var scale = 1.0
     private var images: ImageReader? = null
     private var display: VirtualDisplay? = null
-    private var frame: Frame? = null
+    @Volatile private var frame: Frame? = null
     private var grid: Grid? = null
     private var area = Box(0, 0, 0, 0)
     private var lost = 0
@@ -79,11 +79,15 @@ class Scanner(
 
     private val loop = Runnable { if (follow()) step() }
 
+    /** Pendant une correction, le clavier et la fenêtre cachent le jeu : on garde ce qui est affiché. */
+    @Volatile var paused = false
+
     private fun step() {
         val image = images?.acquireLatestImage()
+        if (paused) { image?.close(); handler.postDelayed(loop, 100); return }
         // Android n'envoie une image que si l'écran change : sans nouvelle image, on ne relit que si une analyse vient de finir.
         val fresh = image?.use(::copy)
-        if (fresh != null) frame = fresh
+        if (fresh != null) { behind(fresh); frame = fresh }
         val seen = frame
         val reader = grid?.let { reader(it.types) }
         when {
@@ -92,6 +96,33 @@ class Scanner(
             fresh != null || reader != null && reader.progress.get() != progress || grid == null && stabilizing -> read(seen)
         }
         handler.postDelayed(loop, if (!active()) 250 else if (quiet > 15) 150 else if (grid != null) 12 else 60)
+    }
+
+    /** Places de nos propres fenêtres à l'écran, à mettre à jour avant de les montrer ou de les déplacer. */
+    @Volatile var covers: List<Box> = emptyList()
+    private fun Box.small() = Box((x / scale).toInt() - 2, (y / scale).toInt() - 2, (width / scale).toInt() + 5, (height / scale).toInt() + 5)
+    private fun touches(a: Box, b: Box) = a.x < b.right && b.x < a.right && a.y < b.bottom && b.y < a.bottom
+
+    /**
+     * Notre pop-up cache souvent un bout du sac : on remet ce qu'il y avait derrière, pour que le sac reste reconnu.
+     * Seulement autour des cases, là où rien ne bouge : une case cachée n'est jamais inventée.
+     */
+    private fun behind(now: Frame) {
+        val open = grid ?: return
+        val before = frame?.takeIf { it.width == now.width && it.height == now.height } ?: return
+        val covers = covers.map { it.small() }.filter { touches(it, area) }
+        if (covers.isEmpty()) return
+        fun around(x: Int, y: Int) = x !in open.zone.x until open.zone.right || y !in open.zone.y until open.zone.bottom
+        var seen = 0; var changed = 0
+        for (y in max(0, area.y) until min(now.height, area.bottom) step 7) for (x in max(0, area.x) until min(now.width, area.right) step 7) {
+            if (!around(x, y) || covers.any { x in it.x until it.right && y in it.y until it.bottom }) continue
+            val a = before.pixels[y * now.width + x]; val b = now.pixels[y * now.width + x]
+            seen++
+            if (kotlin.math.abs((a shr 8 and 0xFF) - (b shr 8 and 0xFF)) > 24 || kotlin.math.abs((a and 0xFF) - (b and 0xFF)) > 24) changed++
+        }
+        if (seen < 50 || changed * 3 > seen) return // le sac vient de se fermer, ou il est presque tout caché
+        for (it in covers) for (y in max(0, it.y) until min(now.height, it.bottom)) for (x in max(0, it.x) until min(now.width, it.right))
+            if (around(x, y)) now.pixels[y * now.width + x] = before.pixels[y * now.width + x]
     }
 
     private var stabilizing = false
@@ -122,9 +153,9 @@ class Scanner(
             return bag(seen, screen.grid!!)
         }
         val result = stabilizer.update(appraiser!!.read(seen, screen))
-        stabilizing = result != null && result.settling || screen == null && result != null
+        stabilizing = result != null && (result.settling || stabilizer.doubtful) || screen == null && result != null
         if (result == null) forget() else if (!result.settling) publish(result)
-        read = if (result?.trade != null && !result.settling) seen to result else null
+        read = if (result?.trade != null && !result.settling && !stabilizer.doubtful) seen to result else null
     }
 
     /** Dernier trade lu, avec son image. */
@@ -148,15 +179,27 @@ class Scanner(
     private fun bag(seen: Frame, open: Grid) {
         val reader = reader(open.types)
         progress = reader.progress.get()
-        publish(Reading(reader.read(seen, open), null, area, open, open.petsTab, types = open.types))
+        val covers = covers.map { it.small() }
+        publish(Reading(reader.read(seen, open).filter { slot -> covers.none { touches(it, slot.box) } }, null, area, open, open.petsTab, types = open.types))
     }
 
     private fun publish(reading: Reading) {
         fun Box.real() = Box((x * scale).toInt(), (y * scale).toInt(), (width * scale).toInt(), (height * scale).toInt())
         val next = reading.copy(labels = reading.labels.map { it.copy(box = it.box.real(), print = null) }, area = reading.area.real(), grid = null)
+        prints = reading.labels.associate { it.box.real() to it.print }
         if (showing && next == last) { quiet++; return }
         quiet = 0; last = next; showing = true
         onReading(next)
+    }
+
+    /** Ce qu'il faut pour apprendre un pet : son empreinte et son image, retrouvées par sa place à l'écran. */
+    @Volatile private var prints: Map<Box, Fingerprint?> = emptyMap()
+    fun print(box: Box) = prints[box]
+    fun picture(box: Box): android.graphics.Bitmap? {
+        val seen = frame ?: return null
+        val x = (box.x / scale).toInt().coerceIn(0, seen.width - 1); val y = (box.y / scale).toInt().coerceIn(0, seen.height - 1)
+        val w = min((box.width / scale).toInt(), seen.width - x); val h = min((box.height / scale).toInt(), seen.height - y)
+        return if (w < 1 || h < 1) null else android.graphics.Bitmap.createBitmap(seen.pixels, y * seen.width + x, seen.width, w, h, android.graphics.Bitmap.Config.ARGB_8888)
     }
 
     private fun forget() {

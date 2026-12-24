@@ -14,8 +14,6 @@ import android.os.Handler
 import android.os.IBinder
 import android.provider.Settings
 import android.view.*
-import android.widget.LinearLayout
-import android.widget.TextView
 import fr.shadeleo.petvalues.*
 import kotlin.math.abs
 
@@ -23,13 +21,21 @@ class PopupService : Service() {
     private val windows by lazy { getSystemService(WindowManager::class.java) }
     private val prefs by lazy { getSharedPreferences("popup", Context.MODE_PRIVATE) }
     private val main by lazy { Handler(mainLooper) }
-    private var info = PopupInfo()
+    private var state = PopupState()
     @Volatile private var enabled = true
     private var values: Values? = null
     private var loading = false
     private var projection: MediaProjection? = null
     private var scanner: Scanner? = null
     private var labels: LabelView? = null
+    private var reading: Reading? = null
+    private val memory = TradeMemory()
+    private val watch = TradeWatch()
+    private val excel by lazy { ExcelFile(this) }
+    private var picker: PetPicker? = null
+    private var card: EditCard? = null
+    private val bubble by lazy { PopupBubble(this) { display(expanded = true) }.apply { setOnTouchListener(Dragger()) } }
+    private val panel by lazy { PopupPanel(this, ::press).apply { setOnTouchListener(Dragger()) } }
     private var expanded = false
     private var shown: View? = null
 
@@ -45,6 +51,7 @@ class PopupService : Service() {
     override fun onCreate() {
         super.onCreate()
         enabled = prefs.getBoolean("enabled", true)
+        state = PopupState(enabled, if (prefs.getString("system", "") == "FROST") ValueSystem.FROST else ValueSystem.SHARK, prefs.getBoolean("banner", true))
         params.x = prefs.getInt("x", dp(16))
         params.y = prefs.getInt("y", dp(96))
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -94,46 +101,156 @@ class PopupService : Service() {
                 if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         })
         labels = view
+        refresh()
         val scan = Scanner(this, shared, ::screen, { enabled }) { reading -> main.post { if (labels === view) show(reading) } }
         scanner = scan
+        cover(shown != null)
         scan.start()
-        values?.let { scan.use(it.appraiser(info.system)) } ?: load()
+        values?.let { scan.use(it.appraiser(state.system)) } ?: load()
     }
 
     private fun endShare() {
         scanner?.stop(); scanner = null
         labels?.let(windows::removeView); labels = null
         projection.also { projection = null }?.stop()
-        info = info.copy(trade = null)
+        reading = null
+        stopEditing()
     }
 
     private fun load() {
         if (loading) return
         loading = true
+        refresh()
         Thread {
-            val loaded = Values.load(this)
+            val loaded = try { Values.load(this) } catch (error: java.io.IOException) { android.util.Log.w("Values", "Values illisibles", error); null }
             main.post {
                 loading = false
                 values = loaded
-                info = info.copy(valuesNote = loaded?.let { "Values du " + java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG, java.util.Locale.FRANCE).format(java.util.Date(it.database.fetchedAtMillis)) })
-                loaded?.let { scanner?.use(it.appraiser(info.system)) }
-                refresh()
+                apply()
+                if (loaded == null) say("Values illisibles") else fromExcel()
             }
         }.start()
     }
 
-    private fun show(reading: Reading?) {
-        labels?.reading = reading
-        if (info.trade != reading?.trade) { info = info.copy(trade = reading?.trade); refresh() }
+    /** Reprend les values fournies et celles du joueur. */
+    private fun apply() {
+        values?.let { scanner?.use(it.appraiser(state.system)) }
+        refresh()
     }
 
-    /** Remet la bulle ou le panneau à jour sans le déplacer. */
-    private fun refresh() { if (shown != null) display(expanded) }
-
-    private fun change(system: ValueSystem) {
-        info = info.copy(system = system)
-        values?.let { scanner?.use(it.appraiser(system)) }
+    private fun show(next: Reading?) {
+        reading = next
+        val now = android.os.SystemClock.elapsedRealtime()
+        val waiting = memory.update(next, now)
+        val alert = watch.update(waiting ?: next, now)
+        val summary = (waiting ?: next)?.summary(state.system)
+        labels?.overlay = Overlay(next, waiting?.room(), summary.takeIf { state.banner && next != null }, alert, state.system)
+        state = state.copy(trade = summary.takeIf { next != null })
         refresh()
+    }
+
+    /** Un message court à la place du titre, effacé au bout de 4 secondes. */
+    private fun say(text: String?, brief: Boolean = true) {
+        main.removeCallbacks(quiet)
+        state = state.copy(message = text)
+        if (text != null && brief) main.postDelayed(quiet, 4_000)
+        refresh()
+    }
+    private val quiet = Runnable { state = state.copy(message = null); refresh() }
+
+    /** Remet la bulle et le panneau à jour. */
+    private fun refresh() {
+        val message = state.message ?: if (projection == null) "En pause" else if (loading) "Chargement…" else null
+        val now = state.copy(enabled = enabled && projection != null, message = message, trade = state.trade.takeIf { enabled })
+        bubble.state = now
+        panel.update(now)
+    }
+
+    private fun press(key: PopupKey): Unit = when (key) {
+        PopupKey.TOGGLE -> if (projection == null) startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) else toggle()
+        PopupKey.COLLAPSE -> display(expanded = false)
+        PopupKey.QUIT -> stopSelf()
+        PopupKey.SYSTEM -> {
+            state = state.copy(system = if (state.system == ValueSystem.SHARK) ValueSystem.FROST else ValueSystem.SHARK)
+            prefs.edit().putString("system", state.system.name).apply()
+            apply()
+        }
+        PopupKey.BANNER -> {
+            state = state.copy(banner = !state.banner)
+            prefs.edit().putBoolean("banner", state.banner).apply()
+            show(reading)
+        }
+        PopupKey.RELOAD -> {
+            state = state.copy(reloading = true) // le bouton s'allume un instant : on voit que l'appui a marché
+            refresh()
+            main.postDelayed({
+                state = state.copy(reloading = false)
+                if (!fromExcel()) say(values?.let { "✓ " + java.text.SimpleDateFormat("d MMMM", java.util.Locale.FRANCE).format(java.util.Date(it.site.fetchedAtMillis)) } ?: "Values illisibles")
+            }, 500)
+            Unit
+        }
+        PopupKey.EDIT -> edit()
+        PopupKey.DOWNLOAD -> download()
+    }
+
+    /** Reprend ce que le joueur a changé dans Excel. Vrai s'il y avait du nouveau. */
+    private fun fromExcel(): Boolean {
+        val now = values ?: return false
+        try {
+            val before = now.own.values
+            val next = excel.edits(now.site, before) ?: return false
+            now.own.replace(next)
+            val count = (next.toSet() - before.toSet()).size.coerceAtLeast((before.toSet() - next.toSet()).size)
+            apply()
+            say("✓ $count changement${if (count > 1) "s" else ""} Excel")
+        } catch (error: Exception) {
+            android.util.Log.w("Values", "Excel", error)
+            say("Excel illisible, rien changé")
+        }
+        return true
+    }
+
+    private fun download() {
+        val now = values ?: return say("Chargement…")
+        fromExcel() // des changements pas encore repris ne doivent pas être écrasés
+        try {
+            val place = excel.write(now.database)
+            try { excel.open(place); say("Base ouverte") } catch (_: android.content.ActivityNotFoundException) { say("Dans Téléchargements") }
+        } catch (error: Exception) {
+            android.util.Log.w("Values", "Excel", error)
+            say(if (Build.VERSION.SDK_INT < 29) "Android 10 minimum" else "Excel impossible")
+        }
+    }
+
+    private fun stopEditing() {
+        picker?.stop(); picker = null
+        card?.close(); card = null
+        if (state.editing) { state = state.copy(editing = false); say(null) }
+    }
+
+    private fun edit() {
+        if (state.editing) return stopEditing()
+        if (reading?.labels.isNullOrEmpty() || !enabled) return say("Ouvre ton sac")
+        state = state.copy(editing = true)
+        say("Touche un pet", brief = false)
+        picker = PetPicker(this, windows, { reading }) { slot ->
+            stopEditing()
+            slot?.let(::correct)
+        }.also { it.start() }
+        // Le pop-up repasse au-dessus : on peut encore annuler avec le crayon.
+        display(expanded)
+    }
+
+    private fun correct(shown: SlotValue) {
+        val now = values ?: return
+        val slot = shown.copy(print = scanner?.print(shown.box))
+        val types = reading?.types
+        val database = now.database
+        card = EditCard(this, windows, slot, now.picture(slot.id) ?: scanner?.picture(slot.box), database, state.system,
+            onReset = { database.forget(slot, now.pets, now.own); apply() },
+            onSave = { database.correct(slot, it, types, now.pets, now.own); apply() }, onClose = { card = null; main.postDelayed({ if (card == null) scanner?.paused = false }, 600) })
+        scanner?.paused = true
+        card?.open()
     }
 
     override fun onDestroy() {
@@ -142,16 +259,16 @@ class PopupService : Service() {
         super.onDestroy()
     }
 
-    private fun toggle(expanded: Boolean = false) {
+    private fun toggle() {
         enabled = !enabled
         prefs.edit().putBoolean("enabled", enabled).apply()
-        if (shown != null) display(expanded)
+        refresh()
         startInForeground()
     }
 
     private fun setVisible(visible: Boolean) {
         prefs.edit().putBoolean("visible", visible).apply()
-        if (visible) display(expanded = false) else remove()
+        if (visible) display(expanded = false) else { remove(); cover(visible = false) }
         startInForeground()
     }
 
@@ -160,67 +277,30 @@ class PopupService : Service() {
         shown = null
     }
 
+    /** Dit à la lecture où sont nos fenêtres. À appeler avant de les montrer ou de les déplacer. */
+    private fun cover(visible: Boolean = true) {
+        val popup = Box(params.x, params.y, dp(if (expanded) WIDE else BUBBLE), if (!expanded) dp(BUBBLE) else dp(TALL - if (state.trade == null) CARD else 0)).takeIf { visible }
+        // Une fenêtre met un instant à s'effacer : son ancienne place reste ignorée un peu plus longtemps.
+        val before = place
+        place = popup
+        scanner?.covers = listOfNotNull(popup, before)
+        main.removeCallbacks(settled)
+        main.postDelayed(settled, 500)
+    }
+    private var place: Box? = null
+    private val settled = Runnable { scanner?.covers = listOfNotNull(place) }
+
     private fun display(expanded: Boolean) {
         this.expanded = expanded
         remove()
-        val view = if (expanded) panel() else bubble()
+        refresh()
+        val view: View = if (expanded) panel else bubble
+        cover()
         windows.addView(view, params)
         shown = view
+        view.scaleX = 0.7f; view.scaleY = 0.7f; view.alpha = 0f
+        view.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(180).start()
         view.post { if (shown === view) moveInside() }
-    }
-
-    private fun bubble(): View = label(16f, WHITE, bold = true).apply {
-        gravity = Gravity.CENTER
-        width = dp(64)
-        height = dp(64)
-        val verdict = info.trade?.verdict?.takeIf { enabled }
-        text = when (verdict) { Verdict.WIN -> "▲"; Verdict.LOSE -> "▼"; Verdict.FAIR -> "="; Verdict.INCOMPLETE -> "?"; null -> if (enabled) "ON" else "OFF" }
-        contentDescription = "Ouvrir le pop-up, values " + if (enabled) "activées" else "désactivées"
-        background = shape(verdict?.let(::verdictColor) ?: if (enabled && projection != null) GOOD else MUTED, 32, 3, WHITE)
-        setOnClickListener { display(expanded = true) }
-        setOnTouchListener(Dragger())
-    }
-
-    private fun panel(): View = LinearLayout(this).apply {
-        val texts = info.texts(enabled).let {
-            when {
-                projection == null -> it.copy(status = "En pause", totals = "Ouvre l'app et appuie sur Lancer")
-                loading -> it.copy(status = "Chargement…", totals = "")
-                values == null -> it.copy(status = "Pas de values", totals = "Ouvre l'app pour les ajouter")
-                else -> it
-            }
-        }
-        orientation = LinearLayout.VERTICAL
-        background = shape(WHITE, 16, 1)
-        setPadding(dp(16), dp(14), dp(16), dp(16))
-        fun row(view: View, top: Int) = addView(view, LinearLayout.LayoutParams(dp(248), WindowManager.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) })
-        fun text(value: String, size: Float, color: Int, bold: Boolean, top: Int) {
-            if (value.isNotEmpty()) row(label(size, color, bold).apply { text = value }, top)
-        }
-        text("Values Adopt Me", 17f, INK, true, 0)
-        text(texts.status, 20f, when (texts.verdict) {
-            Verdict.WIN -> GOOD
-            Verdict.LOSE -> BAD
-            null -> MUTED
-            else -> INK
-        }, true, 10)
-        text(texts.totals, 15f, INK, false, 4)
-        text(texts.date, 14f, MUTED, false, 6)
-        row(button { toggle(expanded = true) }.apply {
-            style(if (enabled) "Désactiver" else "Activer", if (enabled) INK else GOOD, WHITE)
-        }, 14)
-        row(button { change(if (info.system == ValueSystem.SHARK) ValueSystem.FROST else ValueSystem.SHARK) }.apply {
-            style(if (info.system == ValueSystem.SHARK) "Values Shark" else "Values Frost", if (info.system == ValueSystem.SHARK) 0xFF2F80D0.toInt() else 0xFF4FB3D9.toInt(), WHITE)
-        }, 8)
-        row(LinearLayout(context).apply {
-            fun small(title: String, left: Int, action: () -> Unit) {
-                val view: TextView = button(action).apply { style(title, SOFT, INK) }
-                addView(view, LinearLayout.LayoutParams(0, WindowManager.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(left) })
-            }
-            small("Réduire", 0) { display(expanded = false) }
-            small("Cacher", 8) { setVisible(false) }
-        }, 8)
-        setOnTouchListener(Dragger())
     }
 
     private fun screen(): Point = if (Build.VERSION.SDK_INT >= 30) {
@@ -234,6 +314,7 @@ class PopupService : Service() {
         val screen = screen()
         params.x = params.x.coerceIn(0, maxOf(0, screen.x - view.width))
         params.y = params.y.coerceIn(0, maxOf(0, screen.y - view.height))
+        cover()
         windows.updateViewLayout(view, params)
     }
 

@@ -9,11 +9,11 @@ android {
         applicationId = "fr.shadeleo.petvalues"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.2.3"
+        versionCode = 6
+        versionName = "0.3.0"
     }
-    // « -Pperso » glisse pet.bd et les images de ce PC dans l'app. Cette version-là ne doit jamais être partagée.
-    if (providers.gradleProperty("perso").isPresent) sourceSets["main"].assets.srcDir(rootProject.file("build/perso"))
+    // Les values et les images sont dans l'app, prises dans la même archive que pour le PC.
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("values").get().asFile)
     // La clé reste hors du projet. Sans elle, la version finale est signée avec la clé de développement du PC.
     val keys = File(System.getProperty("user.home"), ".values-adopt-me")
     val secret = File(keys, "cle.properties")
@@ -29,3 +29,9 @@ android {
 }
 
 dependencies { implementation(project(":core")) }
+
+val values = tasks.register<Sync>("values") {
+    from(zipTree(rootProject.file("Values-Adopt-Me-donnees.zip")))
+    into(layout.buildDirectory.dir("values/base"))
+}
+tasks.named("preBuild") { dependsOn(values) }

@@ -21,7 +21,7 @@ class LabelsTest {
             }
             val before = slots(frame)
             val g = image.createGraphics()
-            before.forEachIndexed { i, slot -> if (samples[i % samples.size] == null) drawMark(g, slot.box, if (i % 2 == 0) 3 else null) else drawLabel(g, slot.box, samples[i % samples.size], narrow = slot.badges.let { it == null || it.growth != Growth.NORMAL && it.fly && it.ride }); if (i % 3 == 0 && (detectScreen(frame) as? GameScreen.Inventory)?.grid != null) drawBorder(g, slot.box, Fit.entries[i / 3 % 3]) }
+            before.forEachIndexed { i, slot -> if (i % 3 == 0 && (detectScreen(frame) as? GameScreen.Inventory)?.grid != null) drawBorder(g, slot.box, Fit.entries[i / 3 % 3].border()); if (samples[i % samples.size] == null) drawMark(g, slot.box, if (i % 2 == 0) 3 else null) else drawLabel(g, slot.box, samples[i % samples.size], narrow = slot.badges.let { it == null || it.growth != Growth.NORMAL && it.fly && it.ride }) }
             (detectScreen(frame) as? GameScreen.Trade)?.let { drawFrame(g, tradePanel(it.area), frameColor(Verdict.FAIR)) }
             g.dispose()
             File("build/popup").mkdirs()
@@ -35,5 +35,18 @@ class LabelsTest {
                 assertTrue(abs(a.box.x - b.box.x) <= 3 && abs(a.box.y - b.box.y) <= 3, "${a.box} -> ${b.box}")
             }
         }
+    }
+
+    /** Une étiquette restée de l'écran d'avant sur le bouton « + » ne doit pas en faire un objet du trade. */
+    @Test fun etiquetteSurLeBoutonPlus() {
+        val image = ImageIO.read(File("../core/src/test/resources/trade-accepte.png"))
+        fun count() = (detectScreen(Frame(image.width, image.height, image.getRGB(0, 0, image.width, image.height, null, 0, image.width))) as GameScreen.Trade).run { left.size to right.size }
+        val g = image.createGraphics()
+        for (value in listOf(null, 0.14, 12.5, 7.5, 4.8)) {
+            val plus = Box(210, 85, 152, 152)
+            if (value == null) drawMark(g, plus, 3) else drawLabel(g, plus, value)
+            assertEquals(1 to 1, count(), "$value")
+        }
+        g.dispose()
     }
 }

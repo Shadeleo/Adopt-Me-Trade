@@ -198,9 +198,10 @@ class PopupController(private val prefs: Preferences, private val canHide: Boole
 fun appIcon(size: Int): BufferedImage = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB).apply {
     val g = createGraphics().smooth()
     g.scale(size / 64.0, size / 64.0)
-    g.block(1.0, 1.0, 62.0, 62.0, 26.0, Toy.Blue)
-    Icon.PAW.paint(g, 13.0, 12.5, 38.0, Toy.Blue.lip)
-    Icon.PAW.paint(g, 13.0, 10.5, 38.0, Color.WHITE)
+    val pen = AwtPen(g)
+    pen.block(1.0, 1.0, 62.0, 62.0, 26.0, Skin.Blue)
+    pen.icon(fr.shadeleo.petvalues.Icon.PAW, 13.0, 12.5, 38.0, Skin.Blue.lip)
+    pen.icon(fr.shadeleo.petvalues.Icon.PAW, 13.0, 10.5, 38.0, Skin.White)
     g.dispose()
 }
 
@@ -264,6 +265,9 @@ fun main() = SwingUtilities.invokeLater {
         }
     }
     fetchData()
+    // Les pets déjà reconnus, fournis avec l'app : seulement au premier lancement.
+    val given = Path.of("mes-pets.json"); val learned = folder.resolve("mes-pets.json")
+    if (Files.exists(given) && !Files.exists(learned)) Files.copy(given, learned)
     val store = DatabaseStore(file)
     var mine = MyPets(folder.resolve("mes-pets.json"))
     val myValues = MyValues(folder.resolve("mes-values.json"))
@@ -352,17 +356,12 @@ fun main() = SwingUtilities.invokeLater {
         val values = database ?: return
         val (area, reading) = current ?: return
         val image = controller.popup.pictures[slot.id] ?: area.capture(reading.area).let { (shot, corner) -> crop(shot, slot.box.moved(-corner.x, -corner.y)) }
-        val badges = slot.badges ?: Badges()
-        fun key(id: String) = if (values.pets.firstOrNull { it.id == id }?.isPet == false) Badges() else badges
         val near = Rectangle((area.bounds.x + slot.box.x / area.scale).toInt(), (area.bounds.y + slot.box.y / area.scale).toInt(), (slot.box.width / area.scale).toInt(), (slot.box.height / area.scale).toInt())
         EditWindow.open(slot, image, values, controller.system, near, onReset = {
-            slot.id?.let { myValues.reset(it, key(it)) }
-            slot.print?.let(mine::forget)
+            values.forget(slot, mine, myValues)
             apply()
         }) { correction ->
-            val id = correction.pet?.id ?: (MyValues.OWN + correction.name.ifEmpty { "Mon pet ${myValues.values.size + 1}" })
-            if ((id != slot.id || slot.value == null) && slot.print != null) mine.name(slot.print!!, id, sure = true, badges = badges)
-            if (correction.shark != null) myValues.set(id, key(id), correction.shark, reading.types?.firstOrNull() ?: PETS) else myValues.reset(id, key(id))
+            values.correct(slot, correction, reading.types, mine, myValues)
             apply()
         }
     }

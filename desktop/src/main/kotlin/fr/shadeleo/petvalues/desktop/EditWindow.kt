@@ -3,6 +3,7 @@ package fr.shadeleo.petvalues.desktop
 import fr.shadeleo.petvalues.*
 import fr.shadeleo.petvalues.Box
 import fr.shadeleo.petvalues.Frame
+import fr.shadeleo.petvalues.Icon
 import java.awt.*
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -106,13 +107,6 @@ fun slotAt(area: ScreenArea, reading: Reading, point: Point): SlotValue? {
     return reading.labels.firstOrNull { x in it.box.x until it.box.right && y in it.box.y until it.box.bottom }
 }
 
-/** Ce que le joueur a choisi. [pet] est null pour un pet absent de la liste ; [shark] est null s'il garde la value du site. */
-class Correction(val pet: PetEntry?, val shark: Double?, val name: String)
-
-/** Lit « 1 234,5 » comme « 1234.5 ». Null si ce n'est pas une value. */
-fun readAmount(text: String): Double? =
-    text.filterNot { it.isWhitespace() || it == '\u00A0' || it == '\u202F' }.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..1e7 }
-
 /** Petite fenêtre pour corriger un pet : son image, son nom, sa value. */
 object EditWindow {
     private var frame: JFrame? = null
@@ -163,8 +157,8 @@ object EditWindow {
             border = BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Toy.Frame, 3, true), BorderFactory.createEmptyBorder(1, 9, 1, 9))
         }
         fun valueOf(pet: PetEntry?) = pet?.valueOf(system, badges.growth, badges.fly, badges.ride)
-        val name = field(slot.pet.orEmpty(), 15f).apply { this.name = "nom" }
-        val value = field(slot.value?.let(::formatAmount).orEmpty(), 26f).apply { this.name = "value" }
+        val name = field(slot.pet.orEmpty(), 18f).apply { this.name = "nom" }
+        val value = field(slot.value?.let(::formatAmount).orEmpty(), 31f).apply { this.name = "value" }
         var pet = database.pets.firstOrNull { it.id == slot.id }
         val start = pet
         fun showPet() {
@@ -178,22 +172,17 @@ object EditWindow {
         val panel = object : JPanel(null) {
             override fun paintComponent(graphics: Graphics) {
                 val g = graphics.smooth()
-                g.round(0.0, 0.0, width.toDouble(), height.toDouble(), 34.0, Color.WHITE)
-                g.round(4.0, 4.0, width - 8.0, height - 8.0, 27.0, Toy.Sky)
-                g.cell(16.0, 16.0, 112.0, 112.0, 24.0)
-                g.picture(image, 22.0, 22.0, 100.0)
-                (if (system == ValueSystem.SHARK) Icon.SHARK else Icon.FROST).paint(g, 144.0, 77.0, 26.0, Toy.Frame)
-                drawLetters(g, badges, 20.0, 138.0)
+                AwtPen(g).editCard(badges, system) { g.picture(image, 22.0, 22.0, 100.0) }
                 g.dispose()
             }
-        }.apply { isOpaque = false; preferredSize = Dimension(400, 184) }
+        }.apply { isOpaque = false; preferredSize = Dimension(EDIT_WIDE, EDIT_TALL) }
         fun place(component: JComponent, x: Int, y: Int, w: Int, h: Int) { component.setBounds(x, y, w, h); panel.add(component) }
         val save = IconButton(Icon.CHECK, "Enregistrer") {
             val amount = readAmount(value.text)
             when {
                 amount == null -> { value.background = Color(0xFFC9CF); value.requestFocusInWindow() }
                 // Un nom inconnu serait ambigu : on le montre au lieu de l'enregistrer.
-                pet == null && name.text.isNotBlank() && start != null -> { name.foreground = Toy.Red.face; name.requestFocusInWindow() }
+                pet == null && name.text.isNotBlank() && start != null -> { name.foreground = Toy.Red; name.requestFocusInWindow() }
                 else -> {
                     val same = valueOf(pet)?.let { formatAmount(it) == formatAmount(amount) } == true
                     val shark = if (system == ValueSystem.FROST) amount * SHARK_PER_FROST else amount
@@ -204,8 +193,8 @@ object EditWindow {
         }.apply { on = true }
         place(name, 144, 16, 240, 40)
         place(value, 178, 66, 206, 48)
-        place(IconButton(Icon.CLOSE, "Annuler", close).apply { off = Toy.Red }, 212, 130, 52, 38)
-        place(IconButton(Icon.UNDO, "Remettre la value du site") { onReset(); close() }.apply { off = Toy.Blue }, 272, 130, 52, 38)
+        place(IconButton(Icon.CLOSE, "Annuler", close).apply { off = Skin.Red }, 212, 130, 52, 38)
+        place(IconButton(Icon.UNDO, "Remettre la value du site") { onReset(); close() }.apply { off = Skin.Blue }, 272, 130, 52, 38)
         place(save, 332, 130, 52, 38)
         value.addActionListener { save.doClick(0) } // Entrée
         return panel

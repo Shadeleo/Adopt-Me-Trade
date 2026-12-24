@@ -125,7 +125,7 @@ class LabelOverlay {
     private val wheels: Timer = Timer(TURN) { if (labels.none { it.searching }) stopWheels() else if (!motion.isRunning) paintNow() }
     private fun stopWheels(): Unit = wheels.stop()
     private val fade = Slide(90, Ease.OUT) { paintNow() }
-    private var frameBefore: Color? = null
+    private var frameBefore: Int? = null
     private var frameAt = 0L
 
     private fun step() {
@@ -182,6 +182,7 @@ class LabelOverlay {
                 val zone = labelZone(slot.box)
                 val pop = part(look.born, POP, now)
                 val flip = if (look.before == null) 1.0 else part(look.changed, FLIP, now)
+                look.fit?.let { fit -> drawBorder(g, slot.box, if (look.fitBefore == null) fit.border() else mixed(look.fitBefore.border(), fit.border(), part(look.fitAt, BLEND, now))) }
                 if (pop > 0) {
                     val part = g.create() as Graphics2D
                     if (pop < 1 || flip < 1) {
@@ -194,14 +195,11 @@ class LabelOverlay {
                     }
                     val face = if (flip < 0.5) look.before!! else slot
                     if (face.value == null) drawMark(part, slot.box, if (face.searching) ((now / 1_000_000 / TURN) % TURNS).toInt() else null)
-                    else drawLabel(part, slot.box, face.value, valueColor(face.shark ?: 0.0), slot.narrow)
+                    else drawLabel(part, slot.box, face.value, valueTint(face.shark ?: 0.0), slot.narrow)
                     part.dispose()
                 }
-                val fit = look.fit ?: return@forEach
-                val blend = part(look.fitAt, BLEND, now)
-                drawBorder(g, slot.box, if (look.fitBefore == null) fit.border() else mix(look.fitBefore.border(), fit.border(), blend))
             }
-            frame?.let { (zone, color) -> g.clip = null; drawFrame(g, zone, frameBefore?.let { mix(it, color, part(frameAt, 220, now)) } ?: color) }
+            frame?.let { (zone, color) -> g.clip = null; drawFrame(g, zone, frameBefore?.let { mixed(it, color, part(frameAt, 220, now)) } ?: color) }
             g.dispose()
         }
     }
@@ -217,7 +215,7 @@ class LabelOverlay {
 
     private fun touches(a: Box, b: Box) = a.x < b.right && b.x < a.right && a.y < b.bottom && b.y < a.bottom
     private var room: Room? = null
-    private var frame: Pair<Box, Color>? = null
+    private var frame: Pair<Box, Int>? = null
     val window: JFrame = overlayWindow("Values Adopt Me - etiquettes", canvas)
     private var through = false
     private val hover = Timer(40) { updateHover() }

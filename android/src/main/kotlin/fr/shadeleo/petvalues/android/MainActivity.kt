@@ -3,6 +3,8 @@ package fr.shadeleo.petvalues.android
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
@@ -17,54 +19,75 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import fr.shadeleo.petvalues.*
 
 class MainActivity : Activity() {
     private lateinit var help: TextView
-    private lateinit var main: TextView
-    private lateinit var stop: TextView
-    private lateinit var add: TextView
+    private lateinit var main: TextButton
+    private lateinit var stop: TextButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-        help = label(17f, INK).apply { setLineSpacing(0f, 1.25f) }
-        main = button { onMain() }
-        stop = button { stopService(Intent(this, PopupService::class.java)) }.apply { style("Arrêter", SOFT, INK) }
-        add = button {
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT)
-        }.apply { style("Ajouter mes values", SOFT, INK) }
+        window.decorView.systemUiVisibility = 0 // icônes claires sur l'en-tête bleu
+        help = TextView(this).apply {
+            typeface = gameFont()
+            textSize = 19f
+            setTextColor(Skin.Ink)
+            setLineSpacing(0f, 1.15f)
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            background = GradientDrawable().apply { setColor(Skin.White); cornerRadius = dp(18).toFloat(); setStroke(dp(3), Skin.Frame) }
+        }
+        main = TextButton(this, Skin.Green) { onMain() }
+        stop = TextButton(this, Skin.Red) { stopService(Intent(this, PopupService::class.java)) }.apply { text = "Arrêter" }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(32), dp(24), dp(24))
-            fun row(view: View, top: Int) = addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(top) })
-            row(label(28f, INK, bold = true).apply { text = "Values Adopt Me" }, 0)
-            row(help, 12)
-            row(main, 28)
-            row(stop, 12)
-            row(add, 12)
+            setPadding(dp(20), dp(24), dp(20), dp(24))
+            fun row(view: View, top: Int, height: Int) = addView(view, LinearLayout.LayoutParams(MATCH_PARENT, height).apply { topMargin = dp(top) })
+            row(help, 0, WRAP_CONTENT)
+            row(main, 22, dp(64))
+            row(stop, 12, dp(56))
         }
         // Largeur limitée pour rester lisible sur tablette.
         val width = minOf(resources.displayMetrics.widthPixels, dp(520))
-        setContentView(ScrollView(this).apply {
-            fitsSystemWindows = true
-            setBackgroundColor(WHITE)
-            addView(FrameLayout(context).apply {
-                addView(column, FrameLayout.LayoutParams(width, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
-            })
+        val header = object : View(this) {
+            override fun onDraw(canvas: Canvas) = pen(canvas) {
+                val density = resources.displayMetrics.density.toDouble()
+                val w = this@MainActivity.window.decorView.width / density; val h = height / density
+                round(0.0, 0.0, w, h, 0.0, Skin.Frame)
+                for (i in 0..(w / 26).toInt()) round(i * 26.0, h - if (i % 2 == 0) 54 else 24, 9.0, 9.0, 9.0, 0x28FFFFFF)
+                round(0.0, h - 4, w, 4.0, 0.0, Skin.Deep)
+                val left = w / 2 - 112
+                icon(Icon.PAW, left, h - 52, 32.0, Skin.White)
+                sticker("Values Adopt Me", left + 42, h - 26, 29.0, Skin.White, Skin.Deep, 0, w - left - 50)
+            }
+        }
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Skin.Sky)
+            addView(header, LinearLayout.LayoutParams(MATCH_PARENT, dp(76)))
+            // L'en-tête passe derrière la barre d'état.
+            setOnApplyWindowInsetsListener { _, insets ->
+                @Suppress("DEPRECATION") val top = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION") val bottom = insets.systemWindowInsetBottom
+                header.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(76) + top)
+                setPadding(0, 0, 0, bottom)
+                insets
+            }
+            addView(ScrollView(context).apply {
+                addView(FrameLayout(context).apply { addView(column, FrameLayout.LayoutParams(width, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL)) })
+            }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         })
     }
 
     override fun onResume() {
         super.onResume()
         val allowed = Settings.canDrawOverlays(this)
-        help.text = if (allowed && !Values.present(this)) {
-            "Il manque les values. Appuie sur « Ajouter mes values » et choisis ton fichier .zip (pet.bd et images-pets)."
-        } else if (allowed) {
-            "Tout est prêt. Appuie sur Lancer, accepte le partage de tout l'écran, puis ouvre Roblox. Les values se posent toutes seules sur ton sac et tes trades. L'écran est lu sur ton appareil : rien n'est enregistré ni envoyé."
+        help.text = if (allowed) {
+            "Tout est prêt, les values sont déjà dedans. Appuie sur Lancer, accepte le partage de tout l'écran, puis ouvre Roblox.\n\nL'écran est lu sur ton appareil : rien n'est enregistré ni envoyé."
         } else {
             "Pour s'afficher au-dessus du jeu, l'app a besoin de ton autorisation. Appuie sur le bouton, choisis Values Adopt Me, puis active l'option."
         }
-        main.style(if (allowed) "Lancer" else "Autoriser l'affichage", GOOD, WHITE)
+        main.text = if (allowed) "Lancer" else "Autoriser l'affichage"
         stop.visibility = if (allowed) View.VISIBLE else View.GONE
     }
 
@@ -85,19 +108,8 @@ class MainActivity : Activity() {
         if (result != RESULT_OK || data == null) return
         if (request == SHARE) {
             startForegroundService(Intent(this, PopupService::class.java).setAction(PopupService.SHOW).putExtra(PopupService.CONSENT, data))
-        } else if (request == IMPORT) {
-            val file = data.data ?: return
-            add.style("Un instant…", SOFT, INK)
-            Thread {
-                val problem = try { Values.import(applicationContext, file); null } catch (error: java.io.IOException) { error.message ?: "fichier illisible" }
-                runOnUiThread {
-                    add.style("Ajouter mes values", SOFT, INK)
-                    android.widget.Toast.makeText(this, problem?.let { "Impossible : $it" } ?: "Values ajoutées. Appuie sur Lancer.", android.widget.Toast.LENGTH_LONG).show()
-                    onResume()
-                }
-            }.start()
         }
     }
 
-    private companion object { const val SHARE = 2; const val IMPORT = 3 }
+    private companion object { const val SHARE = 2 }
 }

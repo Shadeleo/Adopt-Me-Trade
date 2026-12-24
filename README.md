@@ -13,6 +13,7 @@ Affiche la value de chaque pet et de chaque objet directement sur ton sac et tes
 - Une roue qui tourne : l'objet est vu, mais pas encore reconnu. Une croix : il est reconnu, mais n'a pas de value.
 - Couleurs : rouge à vert de 0 à 5, violet dès 5, jaune dès 10.
 - Affichage en Shark ou en Frost.
+- Le même design et les mêmes boutons sur PC et sur mobile.
 
 ![Trade avec les values](docs/images/trade.png)
 
@@ -35,14 +36,11 @@ Le fichier n'a pas encore de signature officielle. Si le **Contrôle intelligent
 
 **iPhone et iPad** : impossible. iOS ne laisse pas une app dessiner par-dessus un jeu.
 
-## Les values ne sont pas fournies
+## Les values
 
-Les values et les images viennent d'[Elvebredd](https://elvebredd.com), qui les autorise pour un usage personnel seulement. Elles ne sont donc ni dans ce dépôt ni dans les fichiers à télécharger. Sans elles, l'app s'ouvre mais n'affiche aucune value. Il faut ta propre base :
+Les values et les images viennent d'[Elvebredd](https://elvebredd.com), avec son accord. Elles sont déjà dans les deux apps : rien à télécharger en plus. Elles datent du jour de la version : installe la dernière pour les mettre à jour.
 
-- `pet.bd` : le fichier des values (JSON, format décrit dans [Database.kt](core/src/main/kotlin/fr/shadeleo/petvalues/Database.kt)) ;
-- `images-pets/` : les images et leur `index.json`.
-
-Mets-les dans un fichier `Values-Adopt-Me-donnees.zip`. Sur PC, laisse-le dans Téléchargements : l'app te propose de l'installer si elle n'a pas encore de values. Sur Android, appuie sur « Ajouter mes values » et choisis-le.
+Tu peux changer une value avec le crayon, ou toute la base dans Excel avec le bouton de téléchargement.
 
 ## Vie privée
 
@@ -57,5 +55,7 @@ Il faut un JDK 21 (celui d'Android Studio convient) et le SDK Android.
 ./gradlew :desktop:installDist && bash outils/construire-exe.sh
 bash outils/construire-apk.sh
 ```
+
+Police : [Source Sans Pro](https://github.com/adobe-fonts/source-sans), © Adobe, sous licence [SIL OFL 1.1](core/src/main/resources/police/OFL.txt).
 
 Projet de fan, sans lien avec Roblox, Adopt Me ni Elvebredd.

@@ -66,6 +66,30 @@ class MyValues(private val file: Path) {
     }
 }
 
+/** Ce que le joueur a choisi. [pet] est null pour un pet absent de la liste ; [shark] est null s'il garde la value du site. */
+class Correction(val pet: PetEntry?, val shark: Double?, val name: String)
+
+/** Lit « 1 234,5 » comme « 1234.5 ». Null si ce n'est pas une value. */
+fun readAmount(text: String): Double? =
+    text.filterNot { it.isWhitespace() || it == '\u00A0' || it == '\u202F' }.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..1e7 }
+
+/** Range la correction de cette case. [types] : catégories de l'onglet ouvert. */
+fun PetDatabase.correct(slot: SlotValue, correction: Correction, types: Set<String>?, mine: MyPets, values: MyValues) {
+    val badges = slot.badges ?: Badges()
+    val id = correction.pet?.id ?: (MyValues.OWN + correction.name.ifEmpty { "Mon pet ${values.values.size + 1}" })
+    if ((id != slot.id || slot.value == null) && slot.print != null) mine.name(slot.print, id, sure = true, badges = badges)
+    if (correction.shark != null) values.set(id, badgesOf(id, badges), correction.shark, types?.firstOrNull() ?: PETS) else values.reset(id, badgesOf(id, badges))
+}
+
+/** Oublie ce que le joueur avait changé pour cette case. */
+fun PetDatabase.forget(slot: SlotValue, mine: MyPets, values: MyValues) {
+    slot.id?.let { values.reset(it, badgesOf(it, slot.badges ?: Badges())) }
+    slot.print?.let(mine::forget)
+}
+
+/** Seuls les pets ont des versions (Neon, Fly…). */
+private fun PetDatabase.badgesOf(id: String, badges: Badges) = if (pets.firstOrNull { it.id == id }?.isPet == false) Badges() else badges
+
 /** À appeler avant [withFrost]. */
 fun PetDatabase.withMine(mine: List<MyValue>): PetDatabase {
     if (mine.isEmpty()) return this

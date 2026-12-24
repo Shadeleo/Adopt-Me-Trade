@@ -13,9 +13,12 @@ class LabelStabilizerTest {
         assertEquals(0, s.count(all))
         assertEquals(4, s.count(all))
         val hidden = reading(slot(0), slot(1), slot(2))
+        assertFalse(s.doubtful)
         assertEquals(4, s.count(hidden))
+        assertTrue(s.doubtful) // à relire tout de suite
         assertEquals(4, s.count(hidden))
         assertEquals(3, s.count(hidden)) // resté caché : seule son étiquette part
+        assertFalse(s.doubtful)
     }
 
     @Test fun lectureRateeSansClignotement() {
