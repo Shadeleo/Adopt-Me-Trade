@@ -11,6 +11,12 @@ import java.nio.file.StandardOpenOption
 /** Nom montré au joueur. Celui du Microsoft Store ne reprend pas le nom du jeu. */
 val APP_NAME: String get() = if (System.getProperty("paquet") != null) "Pet Trade Values" else "Values Adopt Me"
 
+/**
+ * Le classeur Excel du joueur. Il est relu tout seul : il ne doit donc jamais être dans Téléchargements, où un site
+ * pourrait déposer de fausses values sous le même nom.
+ */
+fun workbook(folder: Path): Path = folder.resolve("Mes values.xlsx")
+
 /** Dossier des données du joueur, dans son dossier personnel. Celles d'une ancienne version y sont copiées une fois. */
 fun dataFolder(home: Path = Path.of(System.getProperty("user.home")), old: Path? = System.getenv("LOCALAPPDATA")?.let { Path.of(it, "ValuesAdoptMe") }): Path {
     val folder = home.resolve("ValuesAdoptMe").resolve("donnees")

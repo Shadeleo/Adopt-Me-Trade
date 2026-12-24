@@ -23,6 +23,16 @@ class DownloadTest {
         } finally { folder.toFile().deleteRecursively() }
     }
 
+    /** Un fichier déposé par un site dans Téléchargements ne doit jamais changer les values. */
+    @Test fun classeurHorsDesTelechargements() {
+        val home = Files.createTempDirectory("maison")
+        try {
+            val file = workbook(dataFolder(home, null))
+            assertTrue(file.startsWith(home.resolve("ValuesAdoptMe")), "$file")
+            assertFalse(file.startsWith(home.resolve("Downloads")))
+        } finally { home.toFile().deleteRecursively() }
+    }
+
     @Test fun imagesVues() {
         val folder = Files.createTempDirectory("vues")
         try {

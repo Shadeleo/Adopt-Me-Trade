@@ -336,7 +336,7 @@ fun main() = SwingUtilities.invokeLater {
             }.apply { isDaemon = true }.start()
         }
     }
-    val excel = ExcelBase(Path.of(System.getProperty("user.home"), "Downloads", "$APP_NAME.xlsx"), folder.resolve("dernier-excel.xlsx"))
+    val excel = ExcelBase(workbook(folder), folder.resolve("dernier-excel.xlsx"))
     /** Reprend ce que le joueur a changé dans Excel. */
     fun fromExcel() {
         val base = site ?: return
