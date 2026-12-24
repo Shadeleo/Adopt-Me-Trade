@@ -13,12 +13,13 @@ if [ ! -d "$R/.git" ]; then
   git -C "$R" config core.autocrlf false; git -C "$R" config core.longpaths true
 fi
 if git -C "$R" fetch -q --depth 1 origin donnees 2>/dev/null; then git -C "$R" reset -q --hard FETCH_HEAD; fi
-cp pet.bd "$R/"; mkdir -p "$R/images-pets"; cp images-pets/* "$R/images-pets/"
+# Seuls les fichiers de ce PC sont signés : un fichier glissé sur GitHub par quelqu'un d'autre est effacé, jamais signé.
+rm -rf "$R/images-pets"; cp pet.bd "$R/"; mkdir -p "$R/images-pets"; cp images-pets/* "$R/images-pets/"
 printf '%s\n' '# Values en ligne' '' "Les dernières values et images d'[Elvebredd](https://elvebredd.com), avec son accord. Les apps les téléchargent quand on clique sur leur bouton de mise à jour." > "$R/README.md"
 git -C "$R" add -A
 if git -C "$R" diff --cached --quiet && [ -s "$R/empreintes.sig" ]; then echo "Rien de nouveau"; exit; fi
 # Une ligne par fichier : son empreinte, une espace, son nom. Puis la signature de cette liste.
-(cd "$R" && { echo pet.bd; find images-pets -type f | LC_ALL=C sort; } | tr '\n' '\0' | xargs -0 sha256sum | sed -E 's/^([0-9a-f]{64}) [ *]/\1 /') > "$R/empreintes.txt"
+({ echo pet.bd; find images-pets -type f | LC_ALL=C sort; } | tr '\n' '\0' | xargs -0 sha256sum | sed -E 's/^([0-9a-f]{64}) [ *]/\1 /') > "$R/empreintes.txt"
 openssl dgst -sha256 -sign "$CLE" -out "$R/empreintes.sig" "$R/empreintes.txt"
 openssl dgst -sha256 -prverify "$CLE" -signature "$R/empreintes.sig" "$R/empreintes.txt" > /dev/null || { echo "Signature ratée"; exit 1; }
 git -C "$R" add -A
