@@ -114,7 +114,7 @@ object EditWindow {
     /** [near] : la case choisie, à l'écran. La fenêtre s'ouvre juste à côté et prend aussitôt le clavier. */
     fun open(slot: SlotValue, image: Image, database: PetDatabase, system: ValueSystem, near: Rectangle, onReset: () -> Unit, onSave: (Correction) -> Unit): JFrame {
         frame?.dispose()
-        return JFrame("Values Adopt Me - correction").apply {
+        return JFrame("$APP_NAME - correction").apply {
             frame = this
             isUndecorated = true
             isAlwaysOnTop = true

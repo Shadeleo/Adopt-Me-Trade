@@ -75,7 +75,7 @@ class TradeBanner {
             g.dispose()
         }
     }
-    val window: JFrame = overlayWindow("Values Adopt Me - bandeau", canvas)
+    val window: JFrame = overlayWindow("$APP_NAME - bandeau", canvas)
     private var through = false
     private val hover = Timer(40) {
         val now = !through && MouseInfo.getPointerInfo()?.location?.let(window.bounds::contains) == true

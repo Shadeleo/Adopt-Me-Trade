@@ -216,7 +216,7 @@ class LabelOverlay {
     private fun touches(a: Box, b: Box) = a.x < b.right && b.x < a.right && a.y < b.bottom && b.y < a.bottom
     private var room: Room? = null
     private var frame: Pair<Box, Int>? = null
-    val window: JFrame = overlayWindow("Values Adopt Me - etiquettes", canvas)
+    val window: JFrame = overlayWindow("$APP_NAME - etiquettes", canvas)
     private var through = false
     private val hover = Timer(40) { updateHover() }
 

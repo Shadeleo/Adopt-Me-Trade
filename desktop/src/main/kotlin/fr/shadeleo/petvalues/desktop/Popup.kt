@@ -73,7 +73,7 @@ class Popup(actions: PopupActions) {
     }.apply {
         plain(actions.expand)
         preferredSize = Dimension(64, 64)
-        getAccessibleContext().accessibleName = "Ouvrir Values Adopt Me"
+        getAccessibleContext().accessibleName = "Ouvrir $APP_NAME"
     }
     private fun key(key: PopupKey, name: String, action: () -> Unit) = IconButton(key.icon!!, name, action).apply { off = key.off; lit = key.lit }
     val toggle = key(PopupKey.TOGGLE, "Activer ou désactiver", actions.toggle)

@@ -214,7 +214,7 @@ private fun installTray(controller: PopupController) {
         add(item("Activer / désactiver les values") { controller.toggle() })
         add(item("Quitter") { controller.leave() })
     }
-    val icon = TrayIcon(image, "Values Adopt Me", menu).apply {
+    val icon = TrayIcon(image, APP_NAME, menu).apply {
         isImageAutoSize = true
         addActionListener { SwingUtilities.invokeLater { controller.show(true) } }
     }
@@ -259,7 +259,7 @@ fun main() = SwingUtilities.invokeLater {
         refused = version
         // N'importe quel site peut déposer un fichier de ce nom, et de fausses values feraient rater des trades.
         val yes = javax.swing.JOptionPane.showConfirmDialog(null, "Installer les values de ce fichier ?\n\n${found.fileName}\n\nDis oui seulement si tu l'as téléchargé toi-même.",
-            "Values Adopt Me", javax.swing.JOptionPane.YES_NO_OPTION)
+            APP_NAME, javax.swing.JOptionPane.YES_NO_OPTION)
         if (yes != javax.swing.JOptionPane.YES_OPTION) return false
         return try { installData(found, folder); true } catch (error: java.io.IOException) {
             System.err.println("Données non installées : $error")
@@ -336,7 +336,7 @@ fun main() = SwingUtilities.invokeLater {
             }.apply { isDaemon = true }.start()
         }
     }
-    val excel = ExcelBase(Path.of(System.getProperty("user.home"), "Downloads", "Values Adopt Me.xlsx"), folder.resolve("dernier-excel.xlsx"))
+    val excel = ExcelBase(Path.of(System.getProperty("user.home"), "Downloads", "$APP_NAME.xlsx"), folder.resolve("dernier-excel.xlsx"))
     /** Reprend ce que le joueur a changé dans Excel. */
     fun fromExcel() {
         val base = site ?: return
