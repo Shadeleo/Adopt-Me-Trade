@@ -246,10 +246,19 @@ fun main() = SwingUtilities.invokeLater {
     // pet.bd : à côté de l'app si elle est lancée depuis le projet, sinon dans son dossier.
     val file = listOf(Path.of("pet.bd"), folder.resolve("pet.bd")).let { all -> all.firstOrNull(Files::exists) ?: all.last() }
     val downloads = Path.of(System.getProperty("user.home"), "Downloads")
-    /** Première ouverture sur ce PC : les données téléchargées s'installent toutes seules. */
+    var refused: Pair<Path, Any?>? = null
+    /** Première ouverture sur ce PC : les données téléchargées s'installent d'un seul clic. */
     fun fetchData(): Boolean {
         if (Files.exists(file)) return false
-        return try { installData(findData(downloads) ?: return false, folder); true } catch (error: java.io.IOException) {
+        val found = findData(downloads) ?: return false
+        val version = found to modified(found)
+        if (version == refused) return false // déjà refusée ou abîmée : on ne redemande pas
+        refused = version
+        // N'importe quel site peut déposer un fichier de ce nom, et de fausses values feraient rater des trades.
+        val yes = javax.swing.JOptionPane.showConfirmDialog(null, "Installer les values de ce fichier ?\n\n${found.fileName}\n\nDis oui seulement si tu l'as téléchargé toi-même.",
+            "Values Adopt Me", javax.swing.JOptionPane.YES_NO_OPTION)
+        if (yes != javax.swing.JOptionPane.YES_OPTION) return false
+        return try { installData(found, folder); true } catch (error: java.io.IOException) {
             System.err.println("Données non installées : $error")
             false
         }

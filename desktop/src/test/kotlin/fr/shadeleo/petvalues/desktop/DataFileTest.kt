@@ -45,6 +45,18 @@ class DataFileTest {
         assertFalse(Files.exists(folder.resolveSibling("dehors.txt")))
     }
 
+    @Test fun refuseUnIndexPiege() {
+        for (name in listOf("\\\\\\\\serveur\\\\partage\\\\a.png", "../a.png", "C:/a.png", "/a.png")) {
+            assertFailsWith<IOException>(name) { installData(zip("pet.bd" to base(), "images-pets/index.json" to """{"A":"$name"}""".toByteArray()), folder) }
+            assertFalse(Files.exists(folder.resolve("pet.bd")))
+        }
+    }
+
+    @Test fun sArreteDesQueCestTropGrand() {
+        assertFailsWith<IOException> { installData(zip("pet.bd" to base(), "gros" to ByteArray(5_000_000)), folder, limit = 1_000_000) }
+        assertEquals(1, Files.list(folder).use { it.count() }) // seulement l'archive
+    }
+
     /** Le vrai fichier envoyé sur le dépôt privé, s'il est là : toutes les images doivent se lire. */
     @Test fun vraiesDonnees() {
         val real = findData(File("../build/donnees").toPath()) ?: return

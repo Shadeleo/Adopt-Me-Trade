@@ -266,4 +266,10 @@ class Catalog(images: List<CatalogImage>) {
 }
 
 /** Fichier index.json des images : nom du pet vers nom de l'image. */
-fun catalogIndex(text: String): Map<String, String> = Json.decodeFromString(text)
+fun catalogIndex(text: String): Map<String, String> = Json.decodeFromString<Map<String, String>>(text).also { all ->
+    // Seulement des noms simples : un index piégé ne doit pas faire ouvrir un autre fichier, ni un partage réseau.
+    val wrong = all.values.firstOrNull { !PLAIN.matches(it) }
+    if (wrong != null) throw java.io.IOException("nom d'image incorrect")
+}
+
+private val PLAIN = Regex("[^/\\\\:*?\"<>|\\x00-\\x1F]+\\.png")
