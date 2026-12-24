@@ -187,7 +187,7 @@ class PopupPanel(context: Context, action: (PopupKey) -> Unit) : FrameLayout(con
     private companion object {
         val NAMES = mapOf(
             PopupKey.TOGGLE to "Activer ou désactiver", PopupKey.COLLAPSE to "Réduire", PopupKey.QUIT to "Quitter", PopupKey.SYSTEM to "Passer de Shark à Frost",
-            PopupKey.BANNER to "Bandeau du trade", PopupKey.RELOAD to "Recharger les values", PopupKey.EDIT to "Changer la value d'un pet",
+            PopupKey.BANNER to "Bandeau du trade", PopupKey.RELOAD to "Mettre à jour les values", PopupKey.EDIT to "Changer la value d'un pet",
             PopupKey.DOWNLOAD to "Ouvrir et modifier la base dans Excel",
         )
     }

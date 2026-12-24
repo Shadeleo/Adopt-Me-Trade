@@ -132,6 +132,26 @@ class PopupService : Service() {
         }.start()
     }
 
+    /** Télécharge les dernières values. Les anciennes restent affichées en attendant. */
+    private fun update() {
+        if (state.reloading || loading) return
+        fromExcel()
+        state = state.copy(reloading = true)
+        say("Mise à jour…", brief = false)
+        val before = values
+        Thread {
+            val result = Values.update(this, before?.site)
+            val fresh = if (result is Refreshed.Updated) try { Values.load(this) } catch (error: java.io.IOException) { android.util.Log.w("Values", "Values illisibles", error); null } else null
+            if (result is Refreshed.Refused) android.util.Log.w("Values", "Mise à jour refusée : ${result.reason}")
+            if (result is Refreshed.Offline) android.util.Log.w("Values", "Mise à jour impossible", result.error)
+            main.post {
+                state = state.copy(reloading = false)
+                if (fresh != null) { values = fresh; apply() }
+                say(if (result is Refreshed.Updated && fresh == null) "Values gardées" else result.said(values?.let { java.text.SimpleDateFormat("d MMMM", java.util.Locale.FRANCE).format(java.util.Date(it.site.fetchedAtMillis)) }.orEmpty()))
+            }
+        }.start()
+    }
+
     /** Reprend les values fournies et celles du joueur. */
     private fun apply() {
         values?.let { scanner?.use(it.appraiser(state.system)) }
@@ -181,13 +201,7 @@ class PopupService : Service() {
             show(reading)
         }
         PopupKey.RELOAD -> {
-            state = state.copy(reloading = true) // le bouton s'allume un instant : on voit que l'appui a marché
-            refresh()
-            main.postDelayed({
-                state = state.copy(reloading = false)
-                if (!fromExcel()) say(values?.let { "✓ " + java.text.SimpleDateFormat("d MMMM", java.util.Locale.FRANCE).format(java.util.Date(it.site.fetchedAtMillis)) } ?: "Values illisibles")
-            }, 500)
-            Unit
+            update()
         }
         PopupKey.EDIT -> edit()
         PopupKey.DOWNLOAD -> download()

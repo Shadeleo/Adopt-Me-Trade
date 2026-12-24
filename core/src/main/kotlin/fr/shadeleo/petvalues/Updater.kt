@@ -13,11 +13,12 @@ fun interface ValueSource {
     fun fetch(): PetDatabase
 }
 
+/** Renvoie null si le contenu est illisible. */
+fun parseDatabase(bytes: ByteArray): PetDatabase? = runCatching { Json.decodeFromString<PetDatabase>(bytes.decodeToString()) }.getOrNull()
+
 class DatabaseStore(private val file: Path) {
     /** Renvoie null si le fichier est absent ou illisible. */
-    fun load(): PetDatabase? = runCatching {
-        Json.decodeFromString<PetDatabase>(Files.readAllBytes(file).decodeToString())
-    }.getOrNull()
+    fun load(): PetDatabase? = try { parseDatabase(Files.readAllBytes(file)) } catch (_: java.io.IOException) { null }
 
     fun save(database: PetDatabase) {
         val target = file.toAbsolutePath()

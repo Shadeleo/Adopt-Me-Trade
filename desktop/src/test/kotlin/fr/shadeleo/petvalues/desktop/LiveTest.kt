@@ -223,14 +223,14 @@ class LiveTest {
         }
         try {
             scanner.start()
-            val first = show(vehicles) { it?.labels?.count { l -> l.value != null } == 8 }
+            val first = show(vehicles) { it?.labels?.count { l -> l.value != null } == 9 }
             println("véhicules : ${last?.labels?.map { "${it.box.x},${it.box.y} ${it.pet}" }}")
             seen.clear(); Thread.sleep(1500)
-            assertTrue(seen.toSet() == setOf(812), "clignote : $seen")
+            assertTrue(seen.toSet() == setOf(912), "clignote : $seen")
             val away = show(toys) { it != null && it.types?.contains("toys") == true && it.labels.isEmpty() }
-            val back = show(vehicles) { it?.types == setOf("vehicles") && it.labels.count { l -> l.value != null } == 8 }
+            val back = show(vehicles) { it?.types == setOf("vehicles") && it.labels.count { l -> l.value != null } == 9 }
             println("onglets : ouverture $first ms, autre onglet $away ms, retour $back ms")
-            assertEquals(setOf("Daisymobile", "Circus Ball Skates", "Limo", "Offroader", "Bike", "Pizza Unicycle", "Motorcycle", "Standard Roller Skates"), last!!.labels.mapNotNull { it.pet }.toSet())
+            assertEquals(setOf("Daisymobile", "Circus Ball Skates", "Limo", "Offroader", "Bike", "Pizza Unicycle", "Motorcycle", "Standard Roller Skates", "Blue Rider"), last!!.labels.mapNotNull { it.pet }.toSet())
             assertTrue(away < 400 && back < 400, "$away $back")
         } finally {
             scanner.stop()

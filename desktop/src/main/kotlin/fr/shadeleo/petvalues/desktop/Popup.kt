@@ -79,7 +79,7 @@ class Popup(actions: PopupActions) {
     val toggle = key(PopupKey.TOGGLE, "Activer ou désactiver", actions.toggle)
     val system = SystemSwitch(actions.system)
     val banner = key(PopupKey.BANNER, "Bandeau du trade", actions.banner)
-    val reload = key(PopupKey.RELOAD, "Recharger les values", actions.reload)
+    val reload = key(PopupKey.RELOAD, "Mettre à jour les values", actions.reload)
     val edit = key(PopupKey.EDIT, "Changer la value d'un pet", actions.edit)
     val download = key(PopupKey.DOWNLOAD, "Ouvrir et modifier la base dans Excel", actions.download)
     val collapse = key(PopupKey.COLLAPSE, "Réduire", actions.collapse)
@@ -124,7 +124,7 @@ class Popup(actions: PopupActions) {
         banner.on = value.banner
         edit.on = value.editing
         reload.on = value.reloading
-        reload.rename("Recharger les values" + if (value.date.isEmpty()) "" else " (${value.date})")
+        reload.rename("Mettre à jour les values" + if (value.date.isEmpty()) "" else " (${value.date})")
         bubble.repaint()
         panel.repaint()
     }

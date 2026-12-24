@@ -38,13 +38,13 @@ Le fichier n'a pas encore de signature officielle. Si le **Contrôle intelligent
 
 ## Les values
 
-Les values et les images viennent d'[Elvebredd](https://elvebredd.com), avec son accord. Elles sont déjà dans les deux apps : rien à télécharger en plus. Elles datent du jour de la version : installe la dernière pour les mettre à jour.
+Les values et les images viennent d'[Elvebredd](https://elvebredd.com), avec son accord. Elles sont déjà dans les deux apps. Pour avoir les dernières, clique sur le bouton de mise à jour du pop-up : l'app les télécharge depuis ce GitHub, sans rien réinstaller. Tes propres changements sont gardés.
 
 Tu peux changer une value avec le crayon, ou toute la base dans Excel avec le bouton de téléchargement.
 
 ## Vie privée
 
-L'écran est lu sur ton appareil seulement. Rien n'est envoyé. L'app ne clique jamais dans le jeu et ne le modifie pas. Les images des objets non reconnus restent sur ton PC, dans `ValuesAdoptMe/donnees/inconnus`.
+L'écran est lu sur ton appareil seulement. Rien n'est envoyé. L'app ne va sur internet que si tu cliques sur le bouton de mise à jour, pour télécharger les values depuis GitHub. Elle ne clique jamais dans le jeu et ne le modifie pas. Les images des objets non reconnus restent sur ton PC, dans `ValuesAdoptMe/donnees/inconnus`.
 
 ## Construire
 

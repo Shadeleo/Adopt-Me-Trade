@@ -305,16 +305,33 @@ fun main() = SwingUtilities.invokeLater {
         message = problem
         apply()
     }
+    fun showPictures() = Thread {
+        val images = loadPictures(file.resolveSibling("images-pets"))
+        val shapes = images?.let { Catalog(it.values.toList()) }
+        SwingUtilities.invokeLater {
+            catalog = shapes
+            appraiser = buildAppraiser()
+            Pictures(images.orEmpty()).let { controller.popup.pictures = it }
+        }
+    }.apply { isDaemon = true }.start()
     controller.onReload = {
         if (!reloading) {
             reloading = true // le bouton s'allume un instant : on voit que le clic a marché
             refresh()
-            Timer(500) {
-                reloading = false
-                load()
-                if (message == null) message = "✓ ${site?.let(::valuesDate).orEmpty()}"
-                refresh()
-            }.apply { isRepeats = false }.start()
+            message = "Mise à jour…"
+            val before = site
+            Thread {
+                val result = OnlineValues().update(file.toAbsolutePath().parent, before)
+                SwingUtilities.invokeLater {
+                    reloading = false
+                    load() // reprend aussi un pet.bd changé à la main
+                    if (result is Refreshed.Updated && result.pictures > 0) showPictures()
+                    if (result is Refreshed.Refused) System.err.println("Mise à jour refusée : ${result.reason}")
+                    if (result is Refreshed.Offline) System.err.println("Mise à jour impossible : ${result.error}")
+                    if (message == null) message = result.said(site?.let(::valuesDate).orEmpty())
+                    refresh()
+                }
+            }.apply { isDaemon = true }.start()
         }
     }
     val excel = ExcelBase(Path.of(System.getProperty("user.home"), "Downloads", "Values Adopt Me.xlsx"), folder.resolve("dernier-excel.xlsx"))
@@ -382,15 +399,6 @@ fun main() = SwingUtilities.invokeLater {
         appraiser = buildAppraiser()
         refresh()
     }
-    fun showPictures() = Thread {
-        val images = loadPictures(file.resolveSibling("images-pets"))
-        val shapes = images?.let { Catalog(it.values.toList()) }
-        SwingUtilities.invokeLater {
-            catalog = shapes
-            appraiser = buildAppraiser()
-            Pictures(images.orEmpty()).let { controller.popup.pictures = it }
-        }
-    }.apply { isDaemon = true }.start()
     showPictures()
     if (!Files.exists(file)) Timer(3_000) { // elles peuvent aussi arriver pendant que l'app est ouverte
         if (fetchData()) {
