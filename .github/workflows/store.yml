@@ -35,7 +35,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $x = [xml](Get-Content build/msix/ValuesAdoptMe/AppxManifest.xml)
           $c = New-SelfSignedCertificate -Type Custom -Subject $x.Package.Identity.Publisher -KeyUsage DigitalSignature -CertStoreLocation Cert:\CurrentUser\My -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3","2.5.29.19={text}")
-          Export-Certificate $c -FilePath "$env:RUNNER_TEMP\c.cer" | Out-Null
+          Export-Certificate -Cert $c -FilePath "$env:RUNNER_TEMP\c.cer" | Out-Null
           Import-Certificate "$env:RUNNER_TEMP\c.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
           Copy-Item build/msix/Values-Adopt-Me.msix "$env:RUNNER_TEMP\essai.msix"
           $s = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
