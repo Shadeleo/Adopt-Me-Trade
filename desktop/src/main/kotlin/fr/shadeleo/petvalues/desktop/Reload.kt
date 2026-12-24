@@ -5,7 +5,7 @@ import fr.shadeleo.petvalues.validateUpdate
 
 /** Garde les values actuelles si le nouveau fichier est absent ou abîmé. Le texte est null quand tout va bien. */
 fun reload(fresh: PetDatabase?, current: PetDatabase?): Pair<PetDatabase?, String?> = when {
-    fresh == null -> current to "Fichier pet.bd introuvable"
+    fresh == null -> current to "Données à télécharger"
     validateUpdate(fresh, current).isNotEmpty() -> current to "pet.bd incorrect, values gardées"
     else -> fresh to null
 }

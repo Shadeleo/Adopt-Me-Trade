@@ -42,7 +42,7 @@ Les values et les images viennent d'[Elvebredd](https://elvebredd.com), qui les 
 - `pet.bd` : le fichier des values (JSON, format décrit dans [Database.kt](core/src/main/kotlin/fr/shadeleo/petvalues/Database.kt)) ;
 - `images-pets/` : les images et leur `index.json`.
 
-Sur PC, mets-les dans le dossier `ValuesAdoptMe` de ton dossier personnel. Sur Android, mets-les dans un `.zip` et appuie sur « Ajouter mes values ».
+Mets-les dans un fichier `Values-Adopt-Me-donnees.zip`. Sur PC, laisse-le dans Téléchargements : l'app l'installe toute seule si elle n'a pas encore de values. Sur Android, appuie sur « Ajouter mes values » et choisis-le.
 
 ## Vie privée
 

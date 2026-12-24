@@ -1,0 +1,57 @@
+package fr.shadeleo.petvalues.desktop
+
+import fr.shadeleo.petvalues.*
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.test.*
+
+class DataFileTest {
+    private val folder = Files.createTempDirectory("donnees")
+    @AfterTest fun clean() { folder.toFile().deleteRecursively() }
+
+    private fun base(): ByteArray {
+        val file = Files.createTempFile("pet", ".bd")
+        DatabaseStore(file).save(PetDatabase("essai", 1, listOf(PetEntry("A", "A", null, listOf(VariantValue(system = ValueSystem.SHARK, value = 2.0))))))
+        return Files.readAllBytes(file).also { Files.delete(file) }
+    }
+
+    private fun zip(vararg files: Pair<String, ByteArray>): Path = folder.resolve("Values-Adopt-Me-donnees (1).zip").also { path ->
+        ZipOutputStream(Files.newOutputStream(path)).use { out -> for ((name, bytes) in files) { out.putNextEntry(ZipEntry(name)); out.write(bytes) } }
+    }
+
+    @Test fun installeSansToucherAuxReglages() {
+        Files.writeString(folder.resolve("mes-pets.json"), "à moi")
+        zip("pet.bd" to base(), "images-pets/a.png" to byteArrayOf(1), "mes-pets.json" to byteArrayOf(2))
+        installData(assertNotNull(findData(folder)), folder)
+        assertEquals("A", DatabaseStore(folder.resolve("pet.bd")).load()!!.pets.single().name)
+        assertTrue(Files.exists(folder.resolve("images-pets/a.png")))
+        assertEquals("à moi", Files.readString(folder.resolve("mes-pets.json")))
+        assertEquals(4, Files.list(folder).use { it.count() }) // rien de temporaire ne reste
+    }
+
+    @Test fun refuseUneArchiveIncomplete() {
+        Files.createDirectories(folder.resolve("images-pets")); Files.writeString(folder.resolve("images-pets/b.png"), "avant")
+        assertFailsWith<IOException> { installData(zip("images-pets/a.png" to byteArrayOf(1)), folder) }
+        assertTrue(Files.exists(folder.resolve("images-pets/b.png")))
+        assertFalse(Files.exists(folder.resolve("pet.bd")))
+    }
+
+    @Test fun refuseDeSortirDuDossier() {
+        assertFailsWith<IOException> { installData(zip("../dehors.txt" to byteArrayOf(1), "pet.bd" to base()), folder) }
+        assertFalse(Files.exists(folder.resolveSibling("dehors.txt")))
+    }
+
+    /** Le vrai fichier envoyé sur le dépôt privé, s'il est là : toutes les images doivent se lire. */
+    @Test fun vraiesDonnees() {
+        val real = findData(File("../build/donnees").toPath()) ?: return
+        installData(real, folder)
+        val pets = DatabaseStore(folder.resolve("pet.bd")).load()!!.pets
+        val images = assertNotNull(loadPictures(folder.resolve("images-pets")))
+        println("vraies données : ${pets.size} pets et objets, ${images.size} images")
+        assertTrue(pets.size > 2000 && images.size > 2000)
+    }
+}

@@ -9,8 +9,8 @@ android {
         applicationId = "fr.shadeleo.petvalues"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.2.2"
     }
     // « -Pperso » glisse pet.bd et les images de ce PC dans l'app. Cette version-là ne doit jamais être partagée.
     if (providers.gradleProperty("perso").isPresent) sourceSets["main"].assets.srcDir(rootProject.file("build/perso"))

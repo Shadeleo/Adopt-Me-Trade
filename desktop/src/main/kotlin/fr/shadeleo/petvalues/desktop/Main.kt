@@ -245,8 +245,18 @@ fun main() = SwingUtilities.invokeLater {
     Timer(400) { if (instance.called()) { controller.show(true); controller.expand(true) } }.start()
     // pet.bd : à côté de l'app si elle est lancée depuis le projet, sinon dans son dossier.
     val file = listOf(Path.of("pet.bd"), folder.resolve("pet.bd")).let { all -> all.firstOrNull(Files::exists) ?: all.last() }
+    val downloads = Path.of(System.getProperty("user.home"), "Downloads")
+    /** Première ouverture sur ce PC : les données téléchargées s'installent toutes seules. */
+    fun fetchData(): Boolean {
+        if (Files.exists(file)) return false
+        return try { installData(findData(downloads) ?: return false, folder); true } catch (error: java.io.IOException) {
+            System.err.println("Données non installées : $error")
+            false
+        }
+    }
+    fetchData()
     val store = DatabaseStore(file)
-    val mine = MyPets(folder.resolve("mes-pets.json"))
+    var mine = MyPets(folder.resolve("mes-pets.json"))
     val myValues = MyValues(folder.resolve("mes-values.json"))
     var (site, message) = reload(store.load(), null)
     var database = site?.withMine(myValues.values)?.withFrost()
@@ -314,7 +324,7 @@ fun main() = SwingUtilities.invokeLater {
     controller.onDownload = {
         fromExcel() // des changements pas encore repris ne doivent pas être écrasés
         val values = database
-        message = if (values == null) "Fichier pet.bd introuvable" else try {
+        message = if (values == null) "Données à télécharger" else try {
             val fresh = excel.write(values)
             try { Desktop.getDesktop().open(excel.file.toFile()) } catch (_: Exception) {
                 ProcessBuilder("explorer.exe", "/select,${excel.file}").start() // aucun tableur : on montre le fichier
@@ -364,7 +374,7 @@ fun main() = SwingUtilities.invokeLater {
         appraiser = buildAppraiser()
         refresh()
     }
-    Thread {
+    fun showPictures() = Thread {
         val images = loadPictures(file.resolveSibling("images-pets"))
         val shapes = images?.let { Catalog(it.values.toList()) }
         SwingUtilities.invokeLater {
@@ -373,6 +383,15 @@ fun main() = SwingUtilities.invokeLater {
             Pictures(images.orEmpty()).let { controller.popup.pictures = it }
         }
     }.apply { isDaemon = true }.start()
+    showPictures()
+    if (!Files.exists(file)) Timer(3_000) { // elles peuvent aussi arriver pendant que l'app est ouverte
+        if (fetchData()) {
+            (it.source as Timer).stop()
+            mine = MyPets(folder.resolve("mes-pets.json"))
+            load()
+            showPictures()
+        }
+    }.start()
     if (SystemTray.isSupported()) installTray(controller)
     refresh()
 
