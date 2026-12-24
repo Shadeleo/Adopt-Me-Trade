@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:label="Faux jeu" android:appCategory="game" android:theme="@android:style/Theme.Material.NoActionBar">
-        <activity android:name=".FauxJeu" android:exported="true" android:launchMode="singleTop" android:screenOrientation="sensorLandscape" android:resizeableActivity="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
+        <activity android:name=".FauxJeu" android:exported="true" android:launchMode="singleTop" android:screenOrientation="sensorLandscape" android:resizeableActivity="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity>
     </application>
 </manifest>

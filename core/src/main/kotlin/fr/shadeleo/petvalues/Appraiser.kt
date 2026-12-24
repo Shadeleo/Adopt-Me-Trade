@@ -73,9 +73,11 @@ data class Reading(
     val types: Set<String>? = null,
     /** Trade resté visible à côté du sac ouvert. */
     val behind: Reading? = null,
+    /** La partie visible du sac : une étiquette n'en dépasse jamais. */
+    val window: Box? = null,
 ) {
     fun moved(dx: Int, dy: Int) =
-        Reading(labels.map { it.copy(box = it.box.moved(dx, dy)) }, trade, area.moved(dx, dy), grid?.moved(dx, dy), petsTab, settling, types, behind)
+        Reading(labels.map { it.copy(box = it.box.moved(dx, dy)) }, trade, area.moved(dx, dy), grid?.moved(dx, dy), petsTab, settling, types, behind, window?.moved(dx, dy))
 }
 
 class Appraiser(

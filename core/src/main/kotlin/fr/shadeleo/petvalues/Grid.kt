@@ -33,10 +33,15 @@ class Grid(
     val types get() = tabTypes(index)
     val petsTab get() = index == 1
 
+    /** Hauteur d'une rangée d'onglets, null s'il en manque : une partie est alors cachée. */
+    private val tabPitch get() = ((tabs.height - active.height) / 4.0).takeIf { abs(it - active.width * 0.786) <= active.width * 0.12 }
+
+    /** Là où l'on voit vraiment les pets : en bas, le jeu les efface en fondu au niveau du dernier onglet, avant le cadre. */
+    val window get() = if (tabPitch == null) zone else Box(zone.x, zone.y, zone.width, (minOf(zone.bottom, tabs.bottom + size / 16) - zone.y).coerceAtLeast(size))
+
     /** Un autre onglet vient d'être ouvert : la grille reste au même endroit, inutile de tout rechercher. */
     fun switched(frame: Frame): Grid? {
-        val pitch = (tabs.height - active.height) / 4.0
-        if (abs(pitch - active.width * 0.786) > active.width * 0.12) return null // des onglets manquent
+        val pitch = tabPitch ?: return null
         val open = (0 until 10).map { i ->
             i to Box(if (i % 2 == 0) tabs.x else tabs.right - active.width, tabs.y + (i / 2 * pitch).toInt(), active.width, active.height)
         }.filter { (_, box) -> share(frame, box, ::isOrange) > 0.25 }

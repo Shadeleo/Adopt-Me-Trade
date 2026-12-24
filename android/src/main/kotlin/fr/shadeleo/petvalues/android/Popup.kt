@@ -68,7 +68,7 @@ class Popup(private val context: Context, private val quit: () -> Unit) {
         })
         labels = view
         refresh()
-        val scan = Scanner(eye, { enabled }) { reading, still -> main.post { if (labels === view) { show(reading); view.settle(still) } } }
+        val scan = Scanner(eye, { enabled }) { reading, still, at -> main.post { if (labels === view) { view.follow(reading.takeIf { eye.fast }, at); show(reading); view.settle(still) } } }
         scanner = scan
         display(expanded = false)
         scan.start()

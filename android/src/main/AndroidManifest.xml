@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- La seule autorisation : télécharger les dernières values, quand on appuie sur le bouton. -->
+    <!-- Télécharger les dernières values, quand on appuie sur le bouton. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Mode fluide : Android demande l'accord du joueur à chaque partie. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <!-- Pour ouvrir Roblox après le bouton Jouer. -->
     <queries>
@@ -25,6 +28,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".ShareActivity" android:exported="false" android:taskAffinity="" android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service android:name=".ShareService" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <!-- Lit le jeu, une fois activé par le joueur dans les réglages d'accessibilité. Seul Android peut s'y connecter. -->
         <service android:name=".ReaderService" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:label="@string/app_name">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>

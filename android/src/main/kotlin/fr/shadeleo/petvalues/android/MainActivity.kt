@@ -23,6 +23,7 @@ class MainActivity : Activity() {
     private lateinit var help: TextView
     private lateinit var main: TextButton
     private lateinit var unlock: TextButton
+    private lateinit var mode: TextButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,12 +39,17 @@ class MainActivity : Activity() {
         }
         main = TextButton(this, Skin.Green) { onMain() }
         unlock = TextButton(this, Skin.Orange) { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }.apply { text = "Débloquer l'activation" }
+        mode = TextButton(this, Skin.Blue) {
+            Share.want(this, !Share.wanted(this))
+            if (Share.wanted(this)) ReaderService.reopen(asked = false) else Share.stop(this)
+            say()
+        }
         // Téléphone couché : le texte à gauche, les boutons à côté, visibles sans faire défiler.
         val wide = resources.configuration.run { orientation == Configuration.ORIENTATION_LANDSCAPE && screenHeightDp < 600 }
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             fun row(view: View, top: Int, height: Int) = addView(view, LinearLayout.LayoutParams(MATCH_PARENT, dp(height)).apply { topMargin = dp(top) })
-            row(main, 0, 64); row(unlock, 12, 56)
+            row(main, 0, 64); row(unlock, 12, 56); row(mode, 12, 56)
         }
         val column = LinearLayout(this).apply {
             orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
@@ -89,16 +95,20 @@ class MainActivity : Activity() {
         })
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun onResume() { super.onResume(); say() }
+
+    private fun say() {
         val ready = ReaderService.allowed(this)
         help.text = when {
-            ready -> "C'est prêt ! Ouvre Roblox quand tu veux, ici ou depuis ton écran d'accueil : les values s'affichent toutes seules sur tes pets et tes trades.\n\nTu peux faire un live en même temps : l'app n'utilise pas le partage d'écran."
+            ready && Share.wanted(this) -> "C'est prêt ! Ouvre Roblox, ici ou depuis ton écran d'accueil.\n\nMode fluide : les values suivent ton sac quand tu le fais défiler. À chaque partie, Android demande de partager l'écran : accepte. L'app ne regarde que Roblox, et rien ne quitte ton appareil.\n\nTu fais un live ? Passe en mode live."
+            ready -> "C'est prêt ! Ouvre Roblox, ici ou depuis ton écran d'accueil.\n\nMode live : aucun partage d'écran, donc ton live peut tourner en même temps. Les values se cachent pendant que ton sac défile, puis reviennent.\n\nPas de live ? Le mode fluide est bien plus agréable."
             !tried -> "Une seule activation, et c'est fini :\n\n1.  Appuie sur Activer.\n2.  Ouvre « Applications installées » ou « Services téléchargés ».\n3.  Choisis Values Adopt Me et active l'option.\n\nÀ quoi ça sert ? Quand Roblox est ouvert, l'app regarde l'image du jeu pour trouver tes pets. Rien n'est capturé ailleurs, rien n'est enregistré ni envoyé, et elle n'appuie jamais à ta place."
             else -> "Pas encore activé.\n\nAndroid affiche « Paramètre restreint » ? C'est sa protection pour les apps installées hors du Play Store. Si tu fais confiance à cette app :\n\n1.  Appuie sur Débloquer l'activation.\n2.  En haut à droite, touche  ⋮  puis « Autoriser les paramètres restreints ».\n3.  Reviens ici et appuie sur Activer.\n\nCela ne débloque que Values Adopt Me."
         }
         main.text = if (ready) "Jouer" else "Activer"
         fun View.show(yes: Boolean) { visibility = if (yes) View.VISIBLE else View.GONE }
+        mode.show(ready)
+        mode.text = if (Share.wanted(this)) "Passer en mode live" else "Passer en mode fluide"
         unlock.show(!ready && tried && Build.VERSION.SDK_INT >= 33)
         if (!ready) Values.prepare(this)
     }
@@ -116,9 +126,10 @@ class MainActivity : Activity() {
             return startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).putExtra(":settings:fragment_args_key", me)
                 .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", me) }))
         }
-        ReaderService.reopen()
-        roblox()?.let(::startActivity) ?: run { help.text = "Roblox n'est pas installé sur cet appareil. Installe-le, puis ouvre-le : les values s'afficheront toutes seules." }
+        val game = ShareActivity.game(this)
+        val ask = game != null && Share.wanted(this) && Share.now == null
+        ReaderService.reopen(ask)
+        if (ask) return startActivity(Intent(this, ShareActivity::class.java).putExtra(ShareActivity.PLAY, true))
+        game?.let(::startActivity) ?: run { help.text = "Roblox n'est pas installé sur cet appareil. Installe-le, puis ouvre-le : les values s'afficheront toutes seules." }
     }
-
-    private fun roblox() = GAMES.firstNotNullOfOrNull(packageManager::getLaunchIntentForPackage)
 }

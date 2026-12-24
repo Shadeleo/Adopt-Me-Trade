@@ -9,8 +9,8 @@ android {
         applicationId = "fr.shadeleo.petvalues"
         minSdk = 30
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.6.0"
+        versionCode = 12
+        versionName = "0.7.0"
     }
     // Les values et les images sont dans l'app, prises dans la même archive que pour le PC.
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("values").get().asFile)

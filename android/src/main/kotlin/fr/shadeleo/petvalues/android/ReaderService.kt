@@ -10,13 +10,14 @@ import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Lit Roblox sans partage d'écran, et s'allume tout seul quand le jeu s'ouvre. Hors du jeu, il ne capture rien et n'affiche rien.
+ * Lit Roblox et s'allume tout seul quand le jeu s'ouvre. Hors du jeu, il ne capture rien et n'affiche rien.
  * Il ne regarde que le nom de l'app au premier plan : ni textes, ni clavier. Il n'appuie jamais à la place du joueur.
  */
 class ReaderService : AccessibilityService() {
@@ -53,14 +54,18 @@ class ReaderService : AccessibilityService() {
                 return
             }
             if (find() != null) {
-                missing = 0; inside = true
+                missing = 0; inside = true; seenAt = SystemClock.elapsedRealtime()
                 if (!closed && popup == null) open()
+                if (popup != null) ask()
             } else if (inside && ++missing >= 2) { // une seule absence peut être une animation : les captures, elles, s'arrêtent tout de suite
                 inside = false; missing = 0; closed = false
                 popup?.close(); popup = null
                 names.clear()
             }
-            if (inside) main.postDelayed(this, if (missing > 0) 250 else 1_000)
+            // Le jeu est quitté pour de bon : l'accord de partage est rendu, et sera redemandé la prochaine fois.
+            val away = SystemClock.elapsedRealtime() - seenAt > AWAY
+            if (!inside && away) { asked = false; if (Share.now != null) Share.stop(this@ReaderService) }
+            if (inside) main.postDelayed(this, if (missing > 0) 250 else 1_000) else if (!away) main.postDelayed(this, 5_000)
         }
     }
 
@@ -83,15 +88,27 @@ class ReaderService : AccessibilityService() {
         return common.intersect(game) && common.width().toLong() * common.height() * 100 > game.width().toLong() * game.height() * 4
     }
 
-    private fun open() {
-        popup = Popup(this, ::quit).apply { begin(Eye(this@ReaderService, ::find)) }
+    private var seenAt = -AWAY
+    /** La question du partage n'est posée qu'une fois par partie : un refus est respecté. */
+    private var asked = false
+    /** Le jeu va s'ouvrir : lui laisser le temps, avant de croire qu'il est quitté. */
+    private fun expect() { seenAt = SystemClock.elapsedRealtime(); main.post(look) }
+
+    private fun ask() {
+        if (asked || Share.now != null || !Share.wanted(this)) return
+        asked = true
+        startActivity(Intent(this, ShareActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
     }
 
-    private fun quit() { closed = true; popup?.close(); popup = null }
+    private fun eye() = Share.now?.let { ShareEye(this, it, ::find) } ?: ShotEye(this, ::find)
+    private fun open() { popup = Popup(this, ::quit).apply { begin(eye()) } }
+
+    private fun quit() { closed = true; popup?.close(); popup = null; Share.stop(this) }
 
     override fun onUnbind(intent: Intent?): Boolean { stop(); return super.onUnbind(intent) }
     override fun onDestroy() { stop(); super.onDestroy() }
     private fun stop() {
+        Share.stop(this)
         main.removeCallbacksAndMessages(null)
         popup?.close(); popup = null
         if (active === this) active = null
@@ -108,7 +125,16 @@ class ReaderService : AccessibilityService() {
             return on.split(':').any { ComponentName.unflattenFromString(it) == me }
         }
 
-        /** Le bouton Jouer fait revenir un pop-up fermé avec la croix. */
-        fun reopen() { active?.closed = false }
+        /** Le bouton Jouer fait revenir un pop-up fermé avec la croix. [asked] : la question du partage vient d'être posée. */
+        fun reopen(asked: Boolean) { active?.apply { closed = false; this.asked = asked; expect() } }
+
+        /** Le partage vient de commencer ou de s'arrêter. Arrêté par l'écran éteint, il sera redemandé ; arrêté par le joueur, non. */
+        fun shared() { active?.apply {
+            if (Share.now == null && (!power.isInteractive || lock.isKeyguardLocked)) asked = false
+            expect()
+            popup?.begin(eye())
+        } }
+
+        private const val AWAY = 60_000L
     }
 }

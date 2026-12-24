@@ -42,6 +42,17 @@ class LabelView(context: Context) : View(context) {
     /** Quand chaque étiquette du trade est apparue, pour la faire grandir à son arrivée. */
     private var born = mapOf<Box, Long>()
 
+    /** Mode fluide : où en est le défilement, pour dessiner les étiquettes là où les pets seront à l'affichage. */
+    private val scroll = ScrollTracker()
+    fun follow(reading: Reading?, at: Long) {
+        if (reading == null || reading.trade != null) return scroll.reset()
+        val before = scroll.moving
+        scroll.update(reading.labels, at)
+        if (before || scroll.moving) invalidate()
+    }
+    /** Une image dessinée maintenant apparaît environ deux rafraîchissements plus tard. */
+    private val delay get() = (2e9 / (display?.refreshRate ?: 60f)).toLong()
+
     fun settle(still: Boolean) {
         this.still = still
         shade.go(if (still || overlay.reading?.trade != null) 1.0 else 0.0)
@@ -96,7 +107,15 @@ class LabelView(context: Context) : View(context) {
         canvas.save()
         canvas.translate(-origin[0].toFloat(), -origin[1].toFloat())
         val pen = AndroidPen(canvas, face)
-        if (reading != null && shade.value > 0) labels(canvas, pen, reading)
+        if (reading != null && shade.value > 0) {
+            canvas.save()
+            reading.window?.let { canvas.clipRect(it.x, it.y, it.right, it.bottom) }
+            val ahead = if (reading.trade == null) scroll.ahead(drawingTime * 1_000_000 + delay) else 0.0
+            canvas.translate(0f, ahead.toFloat())
+            labels(canvas, pen, reading, ahead)
+            canvas.restore()
+            if (scroll.moving && reading.trade == null) postInvalidateOnAnimation()
+        }
         shown?.let { now ->
             val here = presence.value
             val part = change.value
@@ -118,15 +137,21 @@ class LabelView(context: Context) : View(context) {
         canvas.restore()
     }
 
-    private fun labels(canvas: Canvas, pen: AndroidPen, reading: Reading) {
+    private fun labels(canvas: Canvas, pen: AndroidPen, reading: Reading, ahead: Double) {
         val clock = SystemClock.uptimeMillis()
         val turn = (clock / TURN % TURNS).toInt()
         var growing = false
+        val gliding = reading.trade == null && scroll.moving
         for (slot in reading.labels) {
             val value = slot.value
+            // En plein défilement, une roue par case ferait clignoter tout le sac.
+            if (slot.searching && gliding) continue
             val part = born[slot.box]?.let { ((clock - it) / POP).coerceIn(0.0, 1.0) } ?: 1.0
             if (part < 1) growing = true
-            val alpha = shade.value * (part * 1.6).coerceAtMost(1.0)
+            // En bas du sac, l'étiquette s'efface en même temps que son pet.
+            val low = reading.window?.let { edge -> labelZone(slot.box).let { ((edge.bottom - it.y - ahead) / it.height).coerceIn(0.0, 1.0) } } ?: 1.0
+            val alpha = shade.value * (part * 1.6).coerceAtMost(1.0) * low
+            if (alpha <= 0) continue
             ink.alpha = (255 * alpha).toInt()
             reading.fit(slot, overlay.room)?.let { fit -> pen.keep { pen.fade(alpha); pen.slotBorder(slot.box, fit.border()) } }
             val narrow = labelZone(slot.box, true)

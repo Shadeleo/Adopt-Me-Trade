@@ -2,6 +2,7 @@ package fr.shadeleo.petvalues.android
 
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Process
 import fr.shadeleo.petvalues.*
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -10,12 +11,15 @@ import kotlin.math.min
 /**
  * Lit les images du jeu et dit quoi afficher. Rien n'est enregistré ni envoyé.
  * [onReading] reçoit null quand il n'y a plus ni sac ni trade ; les places sont en pixels de l'écran.
- * Son deuxième paramètre est faux tant que le sac défile et que les places ne sont pas sûres.
+ * Son deuxième paramètre est faux tant que le sac défile et que les places ne sont pas sûres ; le troisième est l'instant de l'image.
  */
-class Scanner(private val eye: Eye, private val active: () -> Boolean, private val onReading: (Reading?, Boolean) -> Unit) {
-    private val thread = HandlerThread("lecture").apply { start() }
+class Scanner(private val eye: Eye, private val active: () -> Boolean, private val onReading: (Reading?, Boolean, Long) -> Unit) {
+    private val thread = HandlerThread("lecture", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
-    private val worker = Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() / 3).coerceIn(1, 3))
+    private val worker = Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() / 3).coerceIn(1, 3)) { task ->
+        // La recherche des nouveaux pets ne doit jamais ralentir le suivi du défilement.
+        Thread { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); task.run() }
+    }
     private val stabilizer = LabelStabilizer()
     private var readers = mutableMapOf<Set<String>?, GridReader>()
     @Volatile private var appraiser: Appraiser? = null
@@ -36,7 +40,7 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
         progress = -1
     }
 
-    fun start() = handler.post { eye.start(handler); step() }
+    fun start() = handler.post { eye.start(handler, ::hurry); step() }
 
     fun stop() {
         handler.removeCallbacksAndMessages(null)
@@ -44,6 +48,8 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
     }
 
     private val loop = Runnable { step() }
+    /** Sac ouvert : chaque image est lue dès qu'elle arrive. Le reste du temps, quelques-unes par seconde suffisent. */
+    private fun hurry() { if (grid != null && !paused) { handler.removeCallbacks(loop); step() } }
 
     /** Pendant une correction, le clavier et la fenêtre cachent le jeu : on garde ce qui est affiché. */
     @Volatile var paused = false
@@ -59,14 +65,14 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
             return
         }
         // Android n'envoie une image que si l'écran change : sans nouvelle image, on ne relit que si une analyse vient de finir.
-        val shot = eye.next(busy = showing || stabilizing)
+        val shot = eye.next(busy = if (eye.fast) grid != null else showing || stabilizing)
         val fresh = shot?.frame
         if (shot != null) {
             val before = frame
             if (before != null && (before.width != shot.frame.width || before.height != shot.frame.height) || scale != shot.scale || left != shot.left || top != shot.top) { forget(); frame = null }
             scale = shot.scale; left = shot.left; top = shot.top
             if (!shot.clean) behind(shot.frame)
-            frame = shot.frame
+            frame = shot.frame; at = shot.at
             ours = !shot.clean
         }
         val seen = frame
@@ -76,8 +82,10 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
             seen == null -> {}
             fresh != null || reader != null && reader.progress.get() != progress || grid == null && stabilizing -> read(seen, fresh != null)
         }
-        handler.postDelayed(loop, 25)
+        handler.removeCallbacks(loop)
+        handler.postDelayed(loop, if (!eye.fast || grid != null) 25 else if (showing || stabilizing) 60 else 150)
     }
+    private var at = 0L
     /** Nos fenêtres sont dans la dernière image. */
     private var ours = true
 
@@ -120,7 +128,8 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
         val open = grid
         if (open != null) {
             // Le sac a pu glisser, ou changer de taille avec l'écran : sa place est vérifiée régulièrement.
-            if (fresh && System.nanoTime() - checkedAt > 900_000_000) {
+            // (jamais en plein défilement : ce contrôle est long et ferait un à-coup)
+            if (fresh && (!eye.fast || calm > 6) && System.nanoTime() - checkedAt > 900_000_000) {
                 checkedAt = System.nanoTime()
                 val now = detectScreen(seen) as? GameScreen.Inventory
                 val place = now?.grid
@@ -210,23 +219,30 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
         if (fresh) {
             val now = found.map { it.box }
             still = boxes.isEmpty() || settled(boxes, now)
+            calm = if (still) calm + 1 else 0
             boxes = now
         }
-        publish(Reading(found.filter { slot -> covers.none { touches(it, slot.box) } }, null, area, open, open.petsTab, types = open.types), still)
+        publish(Reading(found.filter { slot -> covers.none { touches(it, slot.box) } }, null, area, open, open.petsTab, types = open.types, window = open.window), still || eye.fast)
     }
 
     private fun publish(reading: Reading, still: Boolean = true) {
         fun Box.real() = Box(left + (x * scale).toInt(), top + (y * scale).toInt(), (width * scale).toInt(), (height * scale).toInt())
         val before = last?.labels.orEmpty().map { it.box }
-        fun Box.held() = steady(real(), before)
-        val next = reading.copy(labels = reading.labels.map { it.copy(box = it.box.held(), print = null) }, area = last?.area?.let { steady(reading.area.real(), listOf(it)) } ?: reading.area.real(), grid = null)
+        // En mode fluide, retenir une étiquette sur son ancienne place la ferait avancer par à-coups.
+        fun Box.held() = if (eye.fast && reading.trade == null) real() else steady(real(), before)
+        val next = reading.copy(labels = reading.labels.map { it.copy(box = it.box.held(), print = null) }, area = last?.area?.let { steady(reading.area.real(), listOf(it)) } ?: reading.area.real(), grid = null, window = reading.window?.real())
         prints = reading.labels.associate { it.box.held() to it.print }
-        if (showing && next == last && still == lastStill) return
+        // Deux lectures identiques disent aussi que le défilement s'est arrêté.
+        repeats = if (showing && next == last && still == lastStill) repeats + 1 else 0
+        if (repeats > if (eye.fast) 5 else 0) return
         last = next; lastStill = still; showing = true
-        onReading(next, still)
+        onReading(next, still, at)
     }
 
     private var lastStill = true
+    private var repeats = 0
+    /** Nombre d'images de suite où le sac n'a pas bougé. */
+    private var calm = 0
 
     /** Ce qu'il faut pour apprendre un pet : son empreinte et son image, retrouvées par sa place à l'écran. */
     @Volatile private var prints: Map<Box, Fingerprint?> = emptyMap()
@@ -242,6 +258,6 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
         grid = null; opening = null
         stabilizer.reset()
         last = null; read = null; shown = null; stabilizing = false; boxes = emptyList(); still = true
-        if (showing) { showing = false; onReading(null, true) }
+        if (showing) { showing = false; onReading(null, true, at) }
     }
 }

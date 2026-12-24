@@ -17,6 +17,10 @@ import kotlin.concurrent.thread
 class FauxJeu : Activity(), SurfaceHolder.Callback {
     @Volatile private var picture: Bitmap? = null
     @Volatile private var speed = 0
+    /** Un sac de seize lignes, dans les mesures de ph-sac.png. */
+    @Volatile private var strip: Bitmap? = null
+    /** Un doigt qui lance le sac : départ vif, puis il ralentit et s'arrête, une fois vers le bas, une fois vers le haut. */
+    @Volatile private var flick = 0f
     @Volatile private var opens = false
     @Volatile private var shownAt = 0L
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -35,7 +39,8 @@ class FauxJeu : Activity(), SurfaceHolder.Callback {
 
     private fun show(intent: Intent) {
         picture = BitmapFactory.decodeFile(File(getExternalFilesDir(null), intent.getStringExtra("image") ?: return).path)
-        speed = intent.getIntExtra("defile", 0); opens = intent.getBooleanExtra("ouvre", false); shownAt = android.os.SystemClock.uptimeMillis()
+        strip = intent.getStringExtra("bande")?.let { BitmapFactory.decodeFile(File(getExternalFilesDir(null), it).path) }
+        speed = intent.getIntExtra("defile", 0); flick = intent.getFloatExtra("lance", 0f); opens = intent.getBooleanExtra("ouvre", false); shownAt = android.os.SystemClock.uptimeMillis()
         val edge = intent.getIntExtra("bord", 0); val size = intent.getFloatExtra("taille", 1f)
         val all = if (android.os.Build.VERSION.SDK_INT >= 30) windowManager.maximumWindowMetrics.bounds else return
         val w = maxOf(all.width(), all.height()) - edge; val h = minOf(all.width(), all.height())
@@ -58,13 +63,25 @@ class FauxJeu : Activity(), SurfaceHolder.Callback {
                         val scale = minOf(canvas.width / it.width.toFloat(), canvas.height / it.height.toFloat()) * grow
                         canvas.translate((canvas.width - it.width * scale) / 2, (canvas.height - it.height * scale) / 2)
                         canvas.scale(scale, scale); canvas.drawBitmap(it, 0f, 0f, paint)
-                        if (speed > 0) {
+                        if (speed > 0 || flick > 0) {
                             // Le contenu du sac défile une seconde, puis se repose deux secondes.
                             if (now % 3000 < 1000) at += speed
+                            if (flick > 0) {
+                                val part = now % 3000 / 3000f
+                                val way = if (part < 0.6f) 1 - Math.pow(1.0 - part / 0.6, 3.0) else 1.0
+                                at = ((if (now / 3000 % 2 == 0L) way else 1 - way) * flick * it.height).toInt()
+                            }
+                            strip?.let { long ->
+                                canvas.clipRect(790f, 152f, 1662f, 786f)
+                                canvas.drawBitmap(long, 790f, 152f - at % (long.height - 634), paint)
+                                return@let
+                            }
+                            if (strip == null) {
                             val zone = RectF(it.width * 0.342f, it.height * 0.16f, it.width * 0.708f, it.height * 0.763f)
                             canvas.clipRect(zone); canvas.drawColor(Color.rgb(185, 185, 185))
                             val shift = at % (it.height * 0.371f)
                             for (k in 0..2) canvas.drawBitmap(it, 0f, k * it.height * 0.371f - shift, paint.also { _ -> canvas.save(); canvas.clipRect(zone.left, zone.top + k * it.height * 0.371f - shift, zone.right, zone.top + (k + 1) * it.height * 0.371f - shift) }).also { canvas.restore() }
+                            }
                         }
                     }
                 } finally { try { holder.unlockCanvasAndPost(canvas) } catch (_: IllegalStateException) {} }

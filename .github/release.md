@@ -2,14 +2,10 @@
 
 **Android 11 et plus (téléphone et tablette)** : `Values-Adopt-Me.apk`. Installe-le par-dessus l'ancienne version, tes réglages restent. Si la bulle ne revient pas, ouvre l'app et appuie sur « Activer ».
 
-**Corrigé sur téléphone : values décalées et qui clignotent.** Certains téléphones réduisent l'image du jeu pour aller plus vite, et l'app posait alors les values au mauvais endroit. Elle s'adapte maintenant à la taille réelle du jeu, sur tous les écrans, et attend que le sac soit bien ouvert avant d'afficher.
+**Nouveau sur téléphone et tablette : le mode fluide.** Les values suivent ton sac pendant que tu le fais défiler, comme sur PC, et s'effacent en bas en même temps que les pets. Elles ne dépassent plus du sac.
 
-**Plus rapide :** la recherche du sac et du trade va environ deux fois plus vite, et l'app ne relit plus un trade où rien ne bouge.
+À chaque partie, Android demande de partager l'écran : accepte. C'est la seule façon de recevoir toutes les images du jeu ; sans cela, Android limite l'app à trois par seconde. L'app ne garde que l'image de Roblox. Dès que tu quittes le jeu, Android ne lui envoie plus rien, et le partage s'arrête une minute après. Rien n'est enregistré ni envoyé.
 
-**Seulement avec Roblox (PC et mobile) :** l'app ne regarde que la fenêtre du jeu, et seulement quand elle est devant. Jeu fermé, téléphone verrouillé ou autre app par-dessus : elle ne voit rien.
+**Tu fais un live ?** Ouvre l'app et appuie sur « Passer en mode live » : aucun partage d'écran. Les values se cachent pendant que le sac défile, puis reviennent.
 
-**Sécurité :**
-- Android : le partage d'écran a disparu. Il ne reste qu'une autorisation à activer, en plus d'internet pour la mise à jour des values.
-- Les values en ligne sont signées : l'app refuse tout fichier modifié, même si ce GitHub était piraté.
-- Les fichiers Excel piégés ou énormes sont refusés.
-- PC : plus aucune image d'objet non reconnu n'est gardée.
+La version PC ne change pas.

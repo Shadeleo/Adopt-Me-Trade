@@ -32,7 +32,9 @@ Le fichier n'a pas encore de signature officielle. Si le **Contrôle intelligent
 
 1. Ouvre `Values-Adopt-Me.apk` et accepte l'installation depuis ton navigateur si Android le demande.
 2. Ouvre l'app, appuie sur « Activer », choisis Values Adopt Me et active l'option. Une seule fois suffit.
-3. Ouvre Roblox : les values s'affichent toutes seules. Aucun partage d'écran, donc un live peut tourner en même temps.
+3. Ouvre Roblox et accepte le partage d'écran : c'est le mode fluide, les values suivent ton sac quand il défile.
+
+Tu fais un live ? Dans l'app, appuie sur « Passer en mode live » : aucun partage d'écran, mais les values se cachent pendant que le sac défile.
 
 Android affiche « Paramètre restreint » ? C'est sa protection pour les apps installées hors du Play Store. L'app t'explique comment l'autoriser pour elle seule. Il faut Android 11 ou plus.
 
@@ -46,7 +48,7 @@ Tu peux changer une value avec le crayon, ou toute la base dans Excel avec le bo
 
 ## Vie privée
 
-L'app ne regarde que la fenêtre de Roblox, et seulement quand le jeu est devant : jeu fermé ou caché, elle ne voit rien. L'image est lue sur ton appareil, jamais enregistrée ni envoyée. Sur Android, la seule autorisation est le service d'accessibilité, qui sert à ça et à rien d'autre. L'app ne va sur internet que si tu cliques sur le bouton de mise à jour, pour télécharger les values depuis GitHub. Elle ne clique jamais dans le jeu et ne le modifie pas. Ces values sont signées : l'app refuse tout fichier qui ne vient pas de nous, même si ce GitHub était piraté.
+L'app ne regarde que la fenêtre de Roblox, et seulement quand le jeu est devant : jeu fermé ou caché, elle ne voit rien. L'image est lue sur ton appareil, jamais enregistrée ni envoyée. Sur Android, elle utilise le service d'accessibilité et, en mode fluide, le partage d'écran : Android ne lui envoie plus aucune image dès que tu quittes le jeu. L'app ne va sur internet que si tu cliques sur le bouton de mise à jour, pour télécharger les values depuis GitHub. Elle ne clique jamais dans le jeu et ne le modifie pas. Ces values sont signées : l'app refuse tout fichier qui ne vient pas de nous, même si ce GitHub était piraté.
 
 ## Construire
 

@@ -20,20 +20,35 @@ import kotlin.math.min
 
 /**
  * Une image du jeu, réduite. Un point (x, y) de l'image est à ([left] + x * [scale], [top] + y * [scale]) sur l'écran.
- * [clean] : nos propres fenêtres n'y sont pas.
+ * [clean] : nos propres fenêtres n'y sont pas. [at] : l'instant où elle a été prise, en nanosecondes.
  */
-class Shot(val frame: Frame, val scale: Double, val left: Int, val top: Int, val clean: Boolean)
+class Shot(val frame: Frame, val scale: Double, val left: Int, val top: Int, val clean: Boolean, val at: Long = System.nanoTime())
 
 /** La fenêtre du jeu et sa place à l'écran. [alone] : rien d'autre que nous n'est posé dessus. */
 data class Game(val id: Int, val bounds: Rect, val alone: Boolean)
 
+/** D'où viennent les images du jeu. Tout est appelé sur le fil de lecture. */
+interface Eye {
+    /** Chaque image du jeu arrive : les étiquettes suivent le défilement. Sinon, elles doivent se cacher pendant qu'il bouge. */
+    val fast: Boolean
+    /** [ready] est appelé dès qu'une image attend, si l'œil le sait. */
+    fun start(handler: Handler, ready: () -> Unit)
+    /** La dernière image pas encore lue. [busy] : il faut suivre de près. */
+    fun next(busy: Boolean): Shot?
+    fun stop()
+}
+
+/** 720 points de haut suffisent pour lire, et ménagent le téléphone. */
+const val HIGH = 720.0
+
 /**
- * Les images du jeu, demandées au service d'accessibilité : aucun partage d'écran, donc un live peut tourner en même temps.
+ * Mode live. Les images du jeu, demandées au service d'accessibilité : aucun partage d'écran, donc un live peut tourner en même temps.
  * Android 14 et plus : la fenêtre du jeu seule, sans rien de ce qui est posé dessus. Avant, ou si le téléphone rend cette
  * fenêtre toute unie : l'écran entier, coupé à la place du jeu, et seulement si aucune autre fenêtre ne le recouvre.
  * [game] regarde ce qui est devant à cet instant. Il est interrogé avant chaque capture, et encore après.
  */
-class Eye(private val service: AccessibilityService, private val game: () -> Game?) {
+class ShotEye(private val service: AccessibilityService, private val game: () -> Game?) : Eye {
+    override val fast = false
     private var handler: Handler? = null
     private var ready: Shot? = null
     @Volatile private var stopped = false
@@ -47,11 +62,10 @@ class Eye(private val service: AccessibilityService, private val game: () -> Gam
     private var small: Bitmap? = null
     private val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
 
-    fun start(handler: Handler) { this.handler = handler }
-    fun stop() { stopped = true; ready = null; small?.recycle(); small = null }
+    override fun start(handler: Handler, ready: () -> Unit) { this.handler = handler }
+    override fun stop() { stopped = true; ready = null; small?.recycle(); small = null }
 
-    /** La dernière image pas encore lue. [busy] : un sac ou un trade est ouvert, il faut suivre de près. */
-    fun next(busy: Boolean): Shot? {
+    override fun next(busy: Boolean): Shot? {
         ask(busy)
         return ready.also { ready = null }
     }
@@ -117,8 +131,6 @@ class Eye(private val service: AccessibilityService, private val game: () -> Gam
     }
 
     private companion object {
-        /** 720 points de haut suffisent pour lire, et ménagent le téléphone. */
-        const val HIGH = 720.0
         /** Limites d'Android entre deux captures, avec un peu de marge : 1 s sur Android 11, 333 ms ensuite. */
         const val FIRST = 1_020L
         const val LIMIT = 345L
