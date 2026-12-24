@@ -1,39 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Seulement pour télécharger les dernières values, quand on appuie sur le bouton. -->
+    <!-- La seule autorisation : télécharger les dernières values, quand on appuie sur le bouton. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <!-- Pour ouvrir Roblox après le bouton Jouer. -->
-    <queries><package android:name="com.roblox.client" /></queries>
+    <queries>
+        <package android:name="com.roblox.client" />
+        <package android:name="com.roblox.client.vnggames" />
+    </queries>
 
     <application
         android:largeHeap="true"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/sauvegarde"
+        android:usesCleartextTraffic="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+        <!-- Aucune autre app ne peut se glisser dans notre pile d'écrans. -->
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:taskAffinity="">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Lit le jeu sans partage d'écran, une fois activé par le joueur dans les réglages d'accessibilité. -->
+        <!-- Lit le jeu, une fois activé par le joueur dans les réglages d'accessibilité. Seul Android peut s'y connecter. -->
         <service android:name=".ReaderService" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:label="@string/app_name">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/lecture" />
-        </service>
-        <service android:name=".PopupService" android:exported="false" android:foregroundServiceType="specialUse|mediaProjection">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Pop-up affiché par-dessus le jeu à la demande de l'utilisateur" />
         </service>
     </application>
 </manifest>

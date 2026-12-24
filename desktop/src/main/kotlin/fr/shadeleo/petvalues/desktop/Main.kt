@@ -230,6 +230,7 @@ private fun valuesDate(database: PetDatabase): String {
 private fun modified(file: Path) = try { Files.getLastModifiedTime(file) } catch (_: java.io.IOException) { null }
 
 fun main() = SwingUtilities.invokeLater {
+    javax.imageio.ImageIO.setUseCache(false) // aucune image du jeu n'est écrite dans les fichiers temporaires
     UIManager.put("ToolTipManager.enableToolTipMode", "allWindows") // le pop-up n'a jamais le clavier
     val folder = dataFolder()
     val instance = OnlyOne(folder)
@@ -248,30 +249,11 @@ fun main() = SwingUtilities.invokeLater {
     if (bundled != null) try { copyBundled(bundled, folder) } catch (error: java.io.IOException) { System.err.println("Values non copiées : $error") }
     // pet.bd : à côté de l'app si elle est lancée depuis le projet, sinon dans son dossier.
     val file = listOf(Path.of("pet.bd"), folder.resolve("pet.bd")).let { all -> all.firstOrNull(Files::exists) ?: all.last() }
-    val downloads = Path.of(System.getProperty("user.home"), "Downloads")
-    var refused: Pair<Path, Any?>? = null
-    /** Première ouverture sur ce PC : les données téléchargées s'installent d'un seul clic. */
-    fun fetchData(): Boolean {
-        if (Files.exists(file)) return false
-        val found = findData(downloads) ?: return false
-        val version = found to modified(found)
-        if (version == refused) return false // déjà refusée ou abîmée : on ne redemande pas
-        refused = version
-        // N'importe quel site peut déposer un fichier de ce nom, et de fausses values feraient rater des trades.
-        val yes = javax.swing.JOptionPane.showConfirmDialog(null, "Installer les values de ce fichier ?\n\n${found.fileName}\n\nDis oui seulement si tu l'as téléchargé toi-même.",
-            APP_NAME, javax.swing.JOptionPane.YES_NO_OPTION)
-        if (yes != javax.swing.JOptionPane.YES_OPTION) return false
-        return try { installData(found, folder); true } catch (error: java.io.IOException) {
-            System.err.println("Données non installées : $error")
-            false
-        }
-    }
-    fetchData()
     // Les pets déjà reconnus, fournis avec l'app : seulement au premier lancement.
     val given = (bundled ?: Path.of("")).resolve("mes-pets.json"); val learned = folder.resolve("mes-pets.json")
     if (Files.exists(given) && !Files.exists(learned)) Files.copy(given, learned)
     val store = DatabaseStore(file)
-    var mine = MyPets(folder.resolve("mes-pets.json"))
+    val mine = MyPets(folder.resolve("mes-pets.json"))
     val myValues = MyValues(folder.resolve("mes-values.json"))
     var (site, message) = reload(store.load(), null)
     var database = site?.withMine(myValues.values)?.withFrost()
@@ -283,12 +265,13 @@ fun main() = SwingUtilities.invokeLater {
     val display = TradeDisplay()
     var picker: PetPicker? = null
     var reloading = false
+    val game = GameWindow()
     val clear = Timer(4_000) { message = null }.apply { isRepeats = false }
     var noted: String? = null
     fun refresh() {
         if (message != noted) { noted = message; if (message != null && database != null) clear.restart() }
         val trade = display.last.first.takeIf { controller.enabled && current != null }
-        controller.update(PopupState(trade = trade, message = message, date = database?.let(::valuesDate).orEmpty(),
+        controller.update(PopupState(trade = trade, message = message ?: "Ouvre Roblox".takeIf { controller.enabled && !game.open }, date = database?.let(::valuesDate).orEmpty(),
             editing = picker?.active == true, reloading = reloading))
     }
     Timer(120) { refresh() }.start()
@@ -337,36 +320,49 @@ fun main() = SwingUtilities.invokeLater {
         }
     }
     val excel = ExcelBase(workbook(folder), folder.resolve("dernier-excel.xlsx"))
-    /** Reprend ce que le joueur a changé dans Excel. */
-    fun fromExcel() {
-        val base = site ?: return
-        try {
-            val before = myValues.values
-            val next = excel.edits(base, before) ?: return
-            myValues.replace(next)
-            val count = (next.toSet() - before.toSet()).size.coerceAtLeast((before.toSet() - next.toSet()).size)
-            apply()
-            message = "✓ $count changement${if (count > 1) "s" else ""} Excel"
-        } catch (error: Exception) {
-            System.err.println("Excel : $error")
-            message = "Excel illisible, rien changé"
+    // Lire un classeur peut être long : jamais sur le fil de l'affichage. Un seul à la fois, dans l'ordre des demandes.
+    val files = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "excel").apply { isDaemon = true } }
+    /** Reprend ce que le joueur a changé dans Excel, puis fait [then]. */
+    fun fromExcel(then: () -> Unit = {}) {
+        val base = site ?: return then()
+        val before = myValues.values
+        files.execute {
+            var next: List<MyValue>? = null
+            var broken = false
+            // Un classeur piégé ou énorme peut aussi épuiser la mémoire : l'app continue sans lui.
+            try { next = excel.edits(base, before) } catch (error: Throwable) { System.err.println("Excel : $error"); broken = true }
+            SwingUtilities.invokeLater {
+                next?.let { all ->
+                    // Une value changée au crayon pendant la lecture est gardée.
+                    val since = myValues.values.filter { it !in before }
+                    myValues.replace(all.filter { value -> since.none { it.id == value.id } } + since)
+                    val count = (all.toSet() - before.toSet()).size.coerceAtLeast((before.toSet() - all.toSet()).size)
+                    apply()
+                    message = "✓ $count changement${if (count > 1) "s" else ""} Excel"
+                }
+                if (broken) message = "Excel illisible, rien changé"
+                if (broken || next != null) refresh()
+                then()
+            }
         }
-        refresh()
     }
     controller.onDownload = {
-        fromExcel() // des changements pas encore repris ne doivent pas être écrasés
-        val values = database
-        message = if (values == null) "Données à télécharger" else try {
-            val fresh = excel.write(values)
-            try { Desktop.getDesktop().open(excel.file.toFile()) } catch (_: Exception) {
-                ProcessBuilder("explorer.exe", "/select,${excel.file}").start() // aucun tableur : on montre le fichier
+        fromExcel { // des changements pas encore repris ne doivent pas être écrasés
+            val values = database
+            if (values == null) { message = "Données à télécharger"; refresh() } else files.execute {
+                val said = try {
+                    val fresh = excel.write(values)
+                    try { Desktop.getDesktop().open(excel.file.toFile()) } catch (_: Exception) {
+                        ProcessBuilder(windows("explorer.exe"), "/select,${excel.file}").start() // aucun tableur : on montre le fichier
+                    }
+                    if (fresh) "Base ouverte" else "Déjà ouverte"
+                } catch (error: Exception) {
+                    System.err.println("Excel : $error")
+                    "Excel impossible"
+                }
+                SwingUtilities.invokeLater { message = said; refresh() }
             }
-            if (fresh) "Base ouverte" else "Déjà ouverte"
-        } catch (error: Exception) {
-            System.err.println("Excel : $error")
-            "Excel impossible"
         }
-        refresh()
     }
     fromExcel()
     Timer(2_000) { fromExcel() }.start()
@@ -402,24 +398,15 @@ fun main() = SwingUtilities.invokeLater {
         refresh()
     }
     showPictures()
-    if (!Files.exists(file)) Timer(3_000) { // elles peuvent aussi arriver pendant que l'app est ouverte
-        if (fetchData()) {
-            (it.source as Timer).stop()
-            mine = MyPets(folder.resolve("mes-pets.json"))
-            load()
-            showPictures()
-        }
-    }.start()
     if (SystemTray.isSupported()) installTray(controller)
     refresh()
 
     val overlay = LabelOverlay()
     // Un pet en « ? » : l'app essaie de lire son nom sur la fiche, sans rien afficher si elle n'y arrive pas.
-    NameReader(shown::get, { database }, { mine.library(database) }, { catalog }, onUnknown = { name, print, types ->
+    NameReader({ shown.get()?.takeIf { (area) -> area === game.area() } }, { database }, { mine.library(database) }, { catalog }, onUnknown = { name, print, types ->
         SwingUtilities.invokeLater {
             // Un vrai objet du jeu, absent du site : il entre dans la base et attend sa value.
             val type = types?.firstOrNull() ?: return@invokeLater
-            System.err.println("Ajouté à la base, sans value : « $name » ($type)")
             mine.name(print, myValues.discover(name, type))
             apply()
         }
@@ -434,8 +421,9 @@ fun main() = SwingUtilities.invokeLater {
     Timer(10_000) { if (modified(file).let { it != null && it != stamp }) load() }.start()
 
     val memory = TradeMemory(); val searching = Searching()
-    LiveScanner({ appraiser }, areas = ::allScreens, active = { controller.enabled && robloxIsRunningCached() },
-        watching = { memory.waiting }, isGame = ::showsRoblox, memory = SeenMemory(folder.resolve("images-vues.bin")), onUnknown = Unknowns(folder.resolve("inconnus"))::keep) { area, seen ->
+    LiveScanner({ appraiser }, areas = { listOfNotNull(game.area()) }, still = { it === game.area() },
+        active = { controller.enabled && game.area() != null },
+        watching = { memory.waiting }, isGame = ::showsRoblox, memory = SeenMemory(folder.resolve("images-vues.bin"))) { area, seen ->
         val reading = searching.update(seen, System.nanoTime() / 1_000_000)
         current = if (area != null && reading != null) area to reading else null
         shown.set(current.takeIf { controller.enabled })

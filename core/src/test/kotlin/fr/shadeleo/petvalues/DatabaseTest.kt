@@ -6,7 +6,6 @@ import kotlin.test.*
 
 class DatabaseTest {
     private val day1 = Instant.parse("2026-12-23T10:00:00Z")
-    private val day2 = Instant.parse("2026-12-24T08:00:00Z")
     private val directory = Files.createTempDirectory("petvalues")
     private val file = directory.resolve("values.json")
     private val store = DatabaseStore(file)
@@ -34,38 +33,17 @@ class DatabaseTest {
         assertTrue(validateUpdate(ten, ten).isEmpty())
     }
 
-    @Test fun uneSeuleMiseAJourParJour() {
-        var calls = 0
-        val updater = DailyUpdater({ calls++; database(pet("a")) }, store)
-        assertIs<UpdateResult.Updated>(updater.update(day1))
-        assertEquals(UpdateResult.NotDue, updater.update(day1.plusSeconds(3600)))
-        assertIs<UpdateResult.Updated>(updater.update(day2))
-        assertEquals(2, calls)
-        assertEquals(day2.toEpochMilli(), store.load()?.fetchedAtMillis)
-    }
-
-    @Test fun baseInvalideGardeLAncienne() {
-        DailyUpdater({ database(pet("a")) }, store).update(day1)
-        assertIs<UpdateResult.Rejected>(DailyUpdater({ database() }, store).update(day2))
-        assertEquals("a", store.load()?.pets?.single()?.id)
-    }
-
-    @Test fun panneReseauReessayeeApresUneHeure() {
-        DailyUpdater({ database(pet("a")) }, store).update(day1)
-        var calls = 0
-        val updater = DailyUpdater({ calls++; error("hors ligne") }, store)
-        assertIs<UpdateResult.Failed>(updater.update(day2))
-        assertEquals(UpdateResult.NotDue, updater.update(day2.plusSeconds(60)))
-        assertIs<UpdateResult.Failed>(updater.update(day2.plusSeconds(3600)))
-        assertEquals(2, calls)
-        assertNotNull(store.load())
+    @Test fun refuseLesPieges() {
+        assertTrue(validateUpdate(database(pet("a")).copy(fetchedAtMillis = System.currentTimeMillis() + 2 * 86_400_000L), null).isNotEmpty())
+        assertTrue(validateUpdate(database(pet("a", 1e300)), null).isNotEmpty())
+        assertTrue(validateUpdate(database(pet("a".repeat(5_000))), null).isNotEmpty())
     }
 
     @Test fun fichierCorrompuPuisRepare() {
         Files.writeString(file, "{pas du json")
         assertNull(store.load())
-        assertIs<UpdateResult.Updated>(DailyUpdater({ database(pet("a")) }, store).update(day1))
-        assertNotNull(store.load())
+        store.save(database(pet("a")))
+        assertEquals("a", store.load()?.pets?.single()?.id)
     }
 
     @Test fun ancienneApres48Heures() {

@@ -16,12 +16,16 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-/** Un écran : [scale] convertit les coordonnées Java en vrais pixels (125 %, 150 %...). */
-open class ScreenArea(private val robot: Robot, val bounds: Rectangle, val scale: Double) {
+/**
+ * Un écran, ou la partie occupée par le jeu : [scale] convertit les coordonnées Java en vrais pixels (125 %, 150 %...).
+ * [corner] : son coin, en vrais pixels.
+ */
+open class ScreenArea(private val robot: Robot, val bounds: Rectangle, val scale: Double,
+    val corner: Point = Point((bounds.x * scale).roundToInt(), (bounds.y * scale).roundToInt())) {
     /** L'écran entier qui contient [bounds]. */
     private val whole = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map { it.defaultConfiguration.bounds }
         .firstOrNull { it.contains(bounds) } ?: bounds
-    private val fast = FastScreen.of(Rectangle((whole.x * scale).roundToInt(), (whole.y * scale).roundToInt(), (whole.width * scale).roundToInt(), (whole.height * scale).roundToInt()))
+    private val fast = FastScreen.of(Rectangle(corner.x - ((bounds.x - whole.x) * scale).roundToInt(), corner.y - ((bounds.y - whole.y) * scale).roundToInt(), (whole.width * scale).roundToInt(), (whole.height * scale).roundToInt()))
 
     fun capture(): Frame = capture(bounds)
 
@@ -88,28 +92,6 @@ private class FastScreen(private val place: Rectangle) {
         private val screens = java.util.concurrent.ConcurrentHashMap<Rectangle, FastScreen>()
         fun of(place: Rectangle) = screens.getOrPut(place) { FastScreen(place) }
     }
-}
-
-fun allScreens(): List<ScreenArea> = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map {
-    val config = it.defaultConfiguration
-    ScreenArea(Robot(it), config.bounds, config.defaultTransform.scaleX)
-}
-
-private var robloxCheckedAt = 0L
-private var robloxSeen = false
-
-/** Lister les programmes est lent : on ne le refait que toutes les 3 secondes. */
-fun robloxIsRunningCached(): Boolean {
-    val now = System.nanoTime()
-    if (robloxCheckedAt == 0L || now - robloxCheckedAt > 3_000_000_000) {
-        robloxSeen = robloxIsRunning()
-        robloxCheckedAt = now
-    }
-    return robloxSeen
-}
-
-fun robloxIsRunning(): Boolean = ProcessHandle.allProcesses().anyMatch { process ->
-    process.info().command().map { it.substringAfterLast('\\').startsWith("Roblox", ignoreCase = true) }.orElse(false)
 }
 
 /** Étiquettes au-dessus du jeu. Les clics les traversent ; sinon, celle sous la souris s'efface. */
@@ -298,7 +280,8 @@ class LiveScanner(
     /** Vrai si ce point de l'écran (vrais pixels) montre bien le jeu, et pas un site ou une image. */
     private val isGame: (ScreenArea, Box) -> Boolean = { _, _ -> true },
     private val memory: SeenMemory? = null,
-    private val onUnknown: (Frame, Set<String>?) -> Unit = { _, _ -> },
+    /** Le jeu est toujours là, au même endroit. */
+    private val still: (ScreenArea) -> Boolean = { true },
     private val onReading: (ScreenArea?, Reading?) -> Unit,
 ) {
     private class Target(val screen: ScreenArea, var zone: Box)
@@ -363,7 +346,7 @@ class LiveScanner(
     private var searchedAt = 0L
 
     private fun step() {
-        if (!active()) return forget()
+        if (!active() || target?.screen?.let(still) == false) return forget()
         val open = bag
         if (open != null) {
             if (follow(target!!, open)) return
@@ -397,7 +380,7 @@ class LiveScanner(
     private var settledAt = 0L
 
     private fun reader(types: Set<String>?): GridReader =
-        readers.getOrPut(types) { GridReader(appraiser(), types, worker, onUnknown).apply { memory?.of(types)?.let(::remember) } }
+        readers.getOrPut(types) { GridReader(appraiser(), types, worker).apply { memory?.of(types)?.let(::remember) } }
 
     /** Le sac est trouvé : les cases sont lues aussitôt, chacune s'affiche dès qu'elle est reconnue. */
     private fun open(goal: Target, frame: Frame, corner: Point, found: GameScreen.Inventory) {

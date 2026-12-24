@@ -31,28 +31,37 @@ class Values private constructor(private val context: Context, val site: PetData
             return OnlineValues().update(updates(context).apply { mkdirs() }.toPath(), current) { it in given }
         }
 
-        private var prepared: FutureTask<Values?>? = null
+        private var kept: FutureTask<Values?>? = null
+        private val main = android.os.Handler(android.os.Looper.getMainLooper())
+        private val drop = Runnable { synchronized(this) { kept = null } }
 
         /** Charge tout d'avance, dès l'accueil : les values sont prêtes quand le jeu s'ouvre. */
-        @Synchronized fun prepare(context: Context) {
-            if (prepared == null) prepared = FutureTask { load(context.applicationContext) }.also { Thread(it).start() }
+        @Synchronized fun prepare(context: Context): FutureTask<Values?> {
+            main.removeCallbacks(drop)
+            return kept ?: FutureTask { load(context.applicationContext) }.also { kept = it; Thread(it, "values").start() }
         }
 
-        /** Ce que [prepare] a chargé, une seule fois ; sinon, un chargement normal. */
-        fun ready(context: Context): Values? {
-            val waiting = synchronized(this) { prepared.also { prepared = null } } ?: return load(context)
-            return try { waiting.get() } catch (error: ExecutionException) { throw error.cause as? IOException ?: IOException(error.cause) }
+        /** Les values, chargées une seule fois tant que l'app sert. Attend si besoin : jamais sur le fil d'affichage. */
+        fun ready(context: Context): Values? = try { prepare(context).get() } catch (error: ExecutionException) {
+            synchronized(this) { kept = null }
+            throw error.cause as? IOException ?: IOException(error.cause)
         }
+
+        /** Après une mise à jour : les nouvelles values remplacent les anciennes. */
+        fun reload(context: Context): Values? { synchronized(this) { kept = null }; return ready(context) }
+
+        /** Le jeu est fermé : la mémoire est rendue au téléphone au bout de quelques minutes. */
+        fun rest() { main.removeCallbacks(drop); main.postDelayed(drop, 10 * 60_000L) }
 
         /** Prend quelques secondes : jamais sur le fil d'affichage. */
-        fun load(context: Context): Values? {
+        private fun load(context: Context): Values? {
             fun open(name: String) = context.assets.open("base/$name")
             fun copy(name: String, to: File) = to.apply { open(name).use { from -> outputStream().use(from::copyTo) } }
             // Les pets déjà reconnus, fournis avec l'app : seulement au premier lancement.
             File(context.filesDir, PETS_FILE).let { if (!it.exists()) copy(PETS_FILE, it) }
             // Les values téléchargées, sauf si une nouvelle version de l'app en apporte de plus récentes.
             val given = parseDatabase(open("pet.bd").use { it.readBytes() })
-            val fetched = DatabaseStore(File(updates(context), "pet.bd").toPath()).load()?.takeIf { given == null || it.fetchedAtMillis > given.fetchedAtMillis }
+            val fetched = DatabaseStore(File(updates(context), "pet.bd").toPath()).load()?.takeIf { !it.fromFuture() && (given == null || it.fetchedAtMillis > given.fetchedAtMillis) }
             val site = fetched ?: given ?: return null
             val names = (if (fetched != null) File(updates(context), "images-pets/index.json").inputStream() else open("images-pets/index.json")).use { catalogIndex(it.readBytes().decodeToString()) }
             val catalog = try {

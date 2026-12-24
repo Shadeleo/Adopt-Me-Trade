@@ -4,7 +4,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.MediaStore
 import fr.shadeleo.petvalues.*
 import java.io.File
@@ -16,9 +15,8 @@ class ExcelFile(private val context: Context) {
     /** Copie du dernier classeur échangé, pour savoir quelles cases le joueur a changées. */
     private val given = File(context.filesDir, "dernier-excel.xlsx")
 
-    /** Écrit la base et renvoie son adresse. Android 10 ou plus. */
+    /** Écrit la base et renvoie son adresse. */
     fun write(database: PetDatabase): Uri {
-        if (Build.VERSION.SDK_INT < 29) throw IOException("Android 10 minimum")
         val bytes = database.toExcel()
         val files = context.contentResolver
         fun save(to: Uri) = (files.openOutputStream(to, "wt") ?: throw IOException("écriture impossible")).use { it.write(bytes) }
@@ -35,12 +33,23 @@ class ExcelFile(private val context: Context) {
     fun edits(site: PetDatabase, mine: List<MyValue>): List<MyValue>? {
         val place = prefs.getString("adresse", null)?.let(Uri::parse) ?: return null
         if (!given.exists()) return null
-        val bytes = try { context.contentResolver.openInputStream(place)?.use { it.readBytes() } } catch (_: IOException) { null } catch (_: SecurityException) { null } ?: return null
+        val bytes = try { context.contentResolver.openInputStream(place)?.use { it.readAtMost(10_000_000) } } catch (_: IOException) { null } catch (_: SecurityException) { null } ?: return null
         val before = given.readBytes()
         if (bytes.contentEquals(before)) return null
         val next = site.withEdits(mine, readExcel(before), readExcel(bytes))
         given.writeBytes(bytes)
         return next.takeIf { it.toSet() != mine.toSet() }
+    }
+
+    private fun java.io.InputStream.readAtMost(limit: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val count = read(buffer)
+            if (count < 0) return out.toByteArray()
+            if (out.size() + count > limit) throw IOException("classeur trop gros")
+            out.write(buffer, 0, count)
+        }
     }
 
     fun open(place: Uri) = context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(place, TYPE)

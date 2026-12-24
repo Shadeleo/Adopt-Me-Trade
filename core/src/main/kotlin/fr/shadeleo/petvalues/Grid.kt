@@ -21,6 +21,14 @@ class Grid(
 ) {
     fun moved(dx: Int, dy: Int) = Grid(columns.map { it + dx }, size, zone.moved(dx, dy), tabs.moved(dx, dy), background, active.moved(dx, dy), index)
 
+    /** La même grille au même endroit, à la précision de la lecture près. Le bas ne compte pas : une fiche peut le cacher. */
+    fun samePlace(other: Grid): Boolean {
+        fun near(a: Int, b: Int) = abs(a - b) <= max(2, size / 24)
+        return near(size, other.size) && near(columns.first(), other.columns.first()) && near(tabs.x, other.tabs.x) && near(active.width, other.active.width) &&
+            // Une rangée d'onglets cachée déplacerait le haut : le bouton ouvert, lui, suffit s'il est le même.
+            if (index == other.index) near(active.y, other.active.y) else near(tabs.y, other.tabs.y)
+    }
+
     /** Ce que contient l'onglet ouvert, null si tout est possible. */
     val types get() = tabTypes(index)
     val petsTab get() = index == 1

@@ -2,7 +2,6 @@ package fr.shadeleo.petvalues.android
 
 import android.os.Handler
 import android.os.HandlerThread
-import android.os.SystemClock
 import fr.shadeleo.petvalues.*
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -16,7 +15,7 @@ import kotlin.math.min
 class Scanner(private val eye: Eye, private val active: () -> Boolean, private val onReading: (Reading?, Boolean) -> Unit) {
     private val thread = HandlerThread("lecture").apply { start() }
     private val handler = Handler(thread.looper)
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() / 3).coerceIn(1, 3))
     private val stabilizer = LabelStabilizer()
     private var readers = mutableMapOf<Set<String>?, GridReader>()
     @Volatile private var appraiser: Appraiser? = null
@@ -49,11 +48,7 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
     /** Pendant une correction, le clavier et la fenêtre cachent le jeu : on garde ce qui est affiché. */
     @Volatile var paused = false
 
-    /** Le doigt vient de toucher le jeu : le sac va peut-être défiler. */
-    @Volatile private var touchedAt = 0L
-    @Volatile private var hidden = false
-    fun touched() { if (eye.slow) { touchedAt = SystemClock.uptimeMillis(); hidden = true } }
-    /** Les places des cases n'ont pas bougé entre les deux dernières images, prises après le dernier appui. */
+    /** Les places des cases n'ont pas bougé entre les deux dernières images. */
     private var still = true
     private var boxes = emptyList<Box>()
 
@@ -72,18 +67,17 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
             scale = shot.scale; left = shot.left; top = shot.top
             if (!shot.clean) behind(shot.frame)
             frame = shot.frame
-            shotAt = shot.at; ours = !shot.clean
+            ours = !shot.clean
         }
         val seen = frame
         val reader = grid?.let { reader(it.types) }
         when {
             appraiser == null -> forget()
             seen == null -> {}
-            fresh != null || reader != null && reader.progress.get() != progress || grid == null && stabilizing || grid != null && lost > 0 && !eye.slow -> read(seen, fresh != null)
+            fresh != null || reader != null && reader.progress.get() != progress || grid == null && stabilizing -> read(seen, fresh != null)
         }
-        handler.postDelayed(loop, if (eye.slow) 25 else if (quiet > 15) 150 else if (grid != null) 12 else 60)
+        handler.postDelayed(loop, 25)
     }
-    private var shotAt = 0L
     /** Nos fenêtres sont dans la dernière image. */
     private var ours = true
 
@@ -115,8 +109,9 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
     }
 
     private var stabilizing = false
-    /** Lectures de suite sans aucun changement : on ralentit alors, pour la batterie. */
-    private var quiet = 0
+    /** Le sac vu à l'image précédente, pas encore confirmé. */
+    private var opening: Grid? = null
+    private var checkedAt = 0L
     private var last: Reading? = null
 
     private fun reader(types: Set<String>?) = readers.getOrPut(types) { GridReader(appraiser!!, types, worker) }
@@ -124,24 +119,45 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
     private fun read(seen: Frame, fresh: Boolean) {
         val open = grid
         if (open != null) {
+            // Le sac a pu glisser, ou changer de taille avec l'écran : sa place est vérifiée régulièrement.
+            if (fresh && System.nanoTime() - checkedAt > 900_000_000) {
+                checkedAt = System.nanoTime()
+                val now = detectScreen(seen) as? GameScreen.Inventory
+                val place = now?.grid
+                if (place == null || place.samePlace(open)) opening = null
+                else if (opening?.samePlace(place) != true) { opening = place; checkedAt = 0 } // une seule lecture peut se tromper
+                else {
+                    opening = null; grid = place; area = now.area; lost = 0; boxes = emptyList(); still = true
+                    return bag(seen, place, true)
+                }
+            }
             when (open.tab(seen)) {
                 Grid.Tab.OPEN -> { lost = 0; return bag(seen, open, fresh) }
                 Grid.Tab.CHANGED -> open.switched(seen)?.let { grid = it; lost = 0; return bag(seen, it, fresh) }
-                Grid.Tab.HIDDEN -> if (++lost < if (eye.slow) 2 else 6) return
+                Grid.Tab.HIDDEN -> if (!gone(seen) && ++lost < 2) return
             }
             grid = null
         }
         val now = System.nanoTime()
         if (now - searchedAt < 120_000_000) { stabilizing = true; return }
-        if (now - searchedAt < 1_500_000_000 && same(seen)) return
+        // Tout est connu et rien ne bouge : une relecture de temps en temps suffit.
+        val rest = if (read?.second?.labels?.all { it.value != null } == true) 5_000_000_000 else 1_500_000_000
+        if (now - searchedAt < rest && same(seen)) return
         searchedAt = now
         val screen = detectScreen(seen)
-        if (screen == null && gone(seen)) return forget()
+        // Avant de reconnaître les pets, ce qui n'est plus à l'écran s'efface.
+        if (gone(seen)) { forget(); if (screen == null) return }
         if (screen is GameScreen.Inventory && screen.grid != null) {
-            grid = screen.grid; area = screen.area; lost = 0
+            // Le sac s'ouvre en grandissant : on attend de le voir deux fois au même endroit, sinon tout serait décalé.
+            val before = opening
+            if (fresh || before == null) opening = screen.grid
+            if (!fresh || before?.samePlace(screen.grid!!) != true) { stabilizing = true; return }
+            opening = null; checkedAt = now
+            grid = screen.grid; area = screen.area; lost = 0; stabilizing = false
             stabilizer.reset()
-            return bag(seen, screen.grid!!, fresh)
+            return bag(seen, screen.grid!!, true)
         }
+        opening = null
         val result = stabilizer.update(appraiser!!.read(seen, screen))
         stabilizing = result != null && (result.settling || stabilizer.doubtful) || screen == null && result != null
         if (result == null) forget() else if (!result.settling) publish(result)
@@ -190,9 +206,10 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
         progress = reader.progress.get()
         val covers = if (ours) covers.map { it.small() } else emptyList()
         val found = reader.read(seen, open)
-        if (fresh && eye.slow) {
+        shown = seen to area
+        if (fresh) {
             val now = found.map { it.box }
-            still = shotAt > touchedAt + 60 && now == boxes
+            still = boxes.isEmpty() || settled(boxes, now)
             boxes = now
         }
         publish(Reading(found.filter { slot -> covers.none { touches(it, slot.box) } }, null, area, open, open.petsTab, types = open.types), still)
@@ -200,12 +217,12 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
 
     private fun publish(reading: Reading, still: Boolean = true) {
         fun Box.real() = Box(left + (x * scale).toInt(), top + (y * scale).toInt(), (width * scale).toInt(), (height * scale).toInt())
-        val next = reading.copy(labels = reading.labels.map { it.copy(box = it.box.real(), print = null) }, area = reading.area.real(), grid = null)
-        prints = reading.labels.associate { it.box.real() to it.print }
-        val back = hidden && still && shotAt > touchedAt
-        if (showing && next == last && still == lastStill && !back) { quiet++; return }
-        if (back) hidden = false
-        quiet = 0; last = next; lastStill = still; showing = true
+        val before = last?.labels.orEmpty().map { it.box }
+        fun Box.held() = steady(real(), before)
+        val next = reading.copy(labels = reading.labels.map { it.copy(box = it.box.held(), print = null) }, area = last?.area?.let { steady(reading.area.real(), listOf(it)) } ?: reading.area.real(), grid = null)
+        prints = reading.labels.associate { it.box.held() to it.print }
+        if (showing && next == last && still == lastStill) return
+        last = next; lastStill = still; showing = true
         onReading(next, still)
     }
 
@@ -222,9 +239,9 @@ class Scanner(private val eye: Eye, private val active: () -> Boolean, private v
     }
 
     private fun forget() {
-        grid = null
+        grid = null; opening = null
         stabilizer.reset()
-        quiet = 0; last = null; read = null; shown = null; stabilizing = false; boxes = emptyList(); still = true
+        last = null; read = null; shown = null; stabilizing = false; boxes = emptyList(); still = true
         if (showing) { showing = false; onReading(null, true) }
     }
 }

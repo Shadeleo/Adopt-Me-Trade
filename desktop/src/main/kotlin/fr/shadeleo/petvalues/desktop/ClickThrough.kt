@@ -27,7 +27,7 @@ private const val LAYERED = 0x80000L
 private const val TRANSPARENT = 0x20L
 
 /** Fonctions de Windows, déjà présentes sur le PC : rien n'est installé. Null si Java ne permet pas de les appeler. */
-private class User32 {
+internal class User32 {
     private val linker = Linker.nativeLinker()
     private val library = SymbolLookup.libraryLookup("user32", Arena.global())
     private fun find(name: String, type: FunctionDescriptor) = linker.downcallHandle(library.find(name).get(), type)
@@ -56,10 +56,39 @@ private class User32 {
     fun front(window: Long) { setFront.invokeWithArguments(window) }
     fun front() = getFront.invokeWithArguments() as Long
 
+    private val isShown = find("IsWindowVisible", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG))
+    private val isReduced = find("IsIconic", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG))
+    private val windowPlace = find("GetWindowRect", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS))
+    private val insideSize = find("GetClientRect", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS))
+    private val toScreen = find("ClientToScreen", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS))
+    private val monitorOf = find("MonitorFromWindow", FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT))
+    private val monitorInfo = find("GetMonitorInfoW", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS))
+    private fun MemorySegment.rectangle(at: Long = 0): Box {
+        fun side(i: Int) = get(ValueLayout.JAVA_INT, at + i * 4)
+        return Box(side(0), side(1), side(2) - side(0), side(3) - side(1))
+    }
+
+    fun shown(window: Long) = isShown.invokeWithArguments(window) as Int != 0 && isReduced.invokeWithArguments(window) as Int == 0
+    /** Place de la fenêtre, puis de son contenu sans le titre ni les bords, puis de son écran : en vrais pixels. */
+    fun place(window: Long): Box? = Arena.ofConfined().use { arena ->
+        val rect = arena.allocate(16, 4)
+        if (windowPlace.invokeWithArguments(window, rect) as Int == 0) null else rect.rectangle()
+    }
+    fun inside(window: Long): Box? = Arena.ofConfined().use { arena ->
+        val rect = arena.allocate(16, 4); val corner = arena.allocate(8, 4)
+        if (insideSize.invokeWithArguments(window, rect) as Int == 0 || toScreen.invokeWithArguments(window, corner) as Int == 0) null
+        else rect.rectangle().moved(corner.get(ValueLayout.JAVA_INT, 0), corner.get(ValueLayout.JAVA_INT, 4))
+    }
+    fun screen(window: Long): Box? = Arena.ofConfined().use { arena ->
+        val info = arena.allocate(40, 4)
+        info.set(ValueLayout.JAVA_INT, 0, 40)
+        if (monitorInfo.invokeWithArguments(monitorOf.invokeWithArguments(window, 2) as Long, info) as Int == 0) null else info.rectangle(4)
+    }
+
     fun at(x: Int, y: Int) = fromPoint.invokeWithArguments((y.toLong() shl 32) or (x.toLong() and 0xFFFFFFFFL)) as Long
 }
 
-private val user32 by lazy {
+internal val user32 by lazy {
     try { User32() } catch (error: Throwable) { System.err.println("Clics à travers les étiquettes impossibles : $error"); null }
 }
 
@@ -87,27 +116,20 @@ fun bringToFront(window: JFrame) {
 /** Pour les tests : [window] a-t-elle le clavier ? */
 internal fun hasKeyboard(window: JFrame): Boolean? = user32?.let { it.front() == it.window(window.title) }
 
-private val games = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
-
 /**
- * Le milieu de [zone] montre-t-il la fenêtre de Roblox ? Un site comme le calculateur d'Elvebredd ressemble à un
- * trade. En cas de doute (autre écran, fonction indisponible), on fait confiance à l'image.
+ * Le milieu de [zone] montre-t-il la fenêtre de Roblox ? Un site comme le calculateur d'Elvebredd ressemble à un trade,
+ * et une autre fenêtre peut être posée sur le jeu. En cas de doute : non.
  */
-fun showsRoblox(area: ScreenArea, zone: Box): Boolean {
-    if (area.bounds.x != 0 || area.bounds.y != 0) return true
-    return try {
-        val system = user32 ?: return true
-        // Le centre d'un trade est vide, celui du sac est plein : deux points suffisent.
-        listOf(zone.centerY, zone.y + zone.height / 4).any { y ->
-            val id = system.process(system.at(zone.centerX, y))
-            id == ProcessHandle.current().pid() || games.getOrPut(id) {
-                ProcessHandle.of(id).flatMap { it.info().command() }.map { it.substringAfterLast('\\').startsWith("Roblox", ignoreCase = true) }.orElse(false)
-            }
-        }
-    } catch (error: Throwable) {
-        System.err.println("Fenêtre du jeu introuvable : $error")
-        true
+fun showsRoblox(area: ScreenArea, zone: Box): Boolean = try {
+    val system = user32
+    // Le centre d'un trade est vide, celui du sac est plein : deux points suffisent.
+    system != null && listOf(zone.centerY, zone.y + zone.height / 4).any { y ->
+        val id = system.process(system.at(area.corner.x + zone.centerX, area.corner.y + y))
+        id == ProcessHandle.current().pid() || ProcessHandle.of(id).flatMap { it.info().command() }.map(::isRobloxPlayer).orElse(false)
     }
+} catch (error: Throwable) {
+    System.err.println("Fenêtre du jeu introuvable : $error")
+    false
 }
 
 /** Pour les tests : la fenêtre qui recevrait un clic à cet endroit (vrais pixels) est-elle [window] ? */

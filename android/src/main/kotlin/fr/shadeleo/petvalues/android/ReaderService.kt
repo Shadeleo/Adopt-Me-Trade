@@ -1,30 +1,34 @@
 package fr.shadeleo.petvalues.android
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Rect
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Lit Roblox sans partage d'écran, et s'allume tout seul quand le jeu s'ouvre. Hors du jeu, il ne capture rien.
+ * Lit Roblox sans partage d'écran, et s'allume tout seul quand le jeu s'ouvre. Hors du jeu, il ne capture rien et n'affiche rien.
  * Il ne regarde que le nom de l'app au premier plan : ni textes, ni clavier. Il n'appuie jamais à la place du joueur.
  */
-class ReaderService : AccessibilityService(), Popup.Host {
+class ReaderService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private var popup: Popup? = null
-    @Volatile private var game: ShotEye.Game? = null
     private val names = ConcurrentHashMap<Int, String>()
+    private val lock by lazy { getSystemService(KeyguardManager::class.java) }
+    private val power by lazy { getSystemService(PowerManager::class.java) }
     /** Fermé avec la croix : ne revient pas avant la prochaine ouverture du jeu. */
     private var closed = false
+    private var inside = false
+    private var missing = 0
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -33,65 +37,68 @@ class ReaderService : AccessibilityService(), Popup.Host {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) event.packageName?.let { if (event.windowId >= 0) names[event.windowId] = it.toString() }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.windowId >= 0) event.packageName?.let { names[event.windowId] = it.toString() }
         main.removeCallbacks(look); main.post(look)
     }
     override fun onInterrupt() = Unit
     override fun onConfigurationChanged(newConfig: Configuration) { super.onConfigurationChanged(newConfig); popup?.turned(); main.post(look) }
 
-    private var missing = 0
     /** Le jeu est-il devant ? Revu à chaque changement de fenêtre, et de temps en temps pendant qu'il est ouvert. */
     private val look: Runnable = object : Runnable {
         override fun run() {
             main.removeCallbacks(this)
-            if (Build.VERSION.SDK_INT < 30) return
-            val now = find()
-            if (now != null) {
-                missing = 0
-                game = now
-                if (!closed && popup == null) open()
-            } else if (game != null && ++missing >= 2) { // une seule absence peut être une animation
-                game = null; missing = 0; closed = false
+            if (inside && !power.isInteractive) { // écran éteint : tout s'arrête, et reprend au réveil si le jeu est encore là
                 popup?.close(); popup = null
+                main.postDelayed(this, 1_000)
+                return
             }
-            if (game != null) main.postDelayed(this, if (missing > 0) 250 else 1_000)
+            if (find() != null) {
+                missing = 0; inside = true
+                if (!closed && popup == null) open()
+            } else if (inside && ++missing >= 2) { // une seule absence peut être une animation : les captures, elles, s'arrêtent tout de suite
+                inside = false; missing = 0; closed = false
+                popup?.close(); popup = null
+                names.clear()
+            }
+            if (inside) main.postDelayed(this, if (missing > 0) 250 else 1_000)
         }
     }
 
-    private fun find(): ShotEye.Game? {
-        val all = try { windows } catch (error: RuntimeException) { return null }
+    /** Le jeu, s'il est devant à cet instant. */
+    private fun find(): Game? {
+        val all = try { windows } catch (_: RuntimeException) { return null }
         // Les fenêtres vont de la plus haute à la plus basse : seule la première app compte.
-        val top = all.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && !it.isInPictureInPictureMode } ?: return null
+        val at = all.indexOfFirst { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && !it.isInPictureInPictureMode }
+        val top = all.getOrNull(at) ?: return null
         val name = names[top.id] ?: top.root?.packageName?.toString()?.also { names[top.id] = it } ?: return null
-        if (name !in GAMES && !(name == packageName && top.title?.toString() == TEST)) return null
+        if (name !in GAMES || lock.isKeyguardLocked || !power.isInteractive) return null
         val bounds = Rect().also(top::getBoundsInScreen)
-        return if (bounds.isEmpty) null else ShotEye.Game(top.id, bounds)
+        return if (bounds.isEmpty) null else Game(top.id, bounds, all.take(at).none { covers(it, bounds) })
+    }
+
+    /** Une notification, un clavier ou une vidéo flottante sur le jeu. Les barres d'Android et la poignée du bord ne cachent presque rien. */
+    private fun covers(window: AccessibilityWindowInfo, game: Rect): Boolean {
+        if (window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return false
+        val common = Rect().also(window::getBoundsInScreen)
+        return common.intersect(game) && common.width().toLong() * common.height() * 100 > game.width().toLong() * game.height() * 4
     }
 
     private fun open() {
-        popup = Popup(this, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, this).apply {
-            begin(ShotEye(this@ReaderService) { game })
-            setVisible(true)
-        }
+        popup = Popup(this, ::quit).apply { begin(Eye(this@ReaderService, ::find)) }
     }
 
-    override fun quit() { closed = true; popup?.close(); popup = null }
-    override fun restart() = Unit
-    override fun changed() = Unit
+    private fun quit() { closed = true; popup?.close(); popup = null }
 
-    override fun onUnbind(intent: android.content.Intent?): Boolean { stop(); return super.onUnbind(intent) }
+    override fun onUnbind(intent: Intent?): Boolean { stop(); return super.onUnbind(intent) }
     override fun onDestroy() { stop(); super.onDestroy() }
     private fun stop() {
         main.removeCallbacksAndMessages(null)
-        popup?.close(); popup = null; game = null
+        popup?.close(); popup = null
         if (active === this) active = null
     }
 
     companion object {
         private var active: ReaderService? = null
-        private val GAMES = setOf("com.roblox.client", "com.roblox.client.vnggames")
-        /** Titre de l'écran d'essai, qui n'existe que dans la version de développement. */
-        const val TEST = "Essai du jeu"
 
         /** Le joueur l'a-t-il activé dans les réglages d'Android ? */
         fun allowed(context: Context): Boolean {

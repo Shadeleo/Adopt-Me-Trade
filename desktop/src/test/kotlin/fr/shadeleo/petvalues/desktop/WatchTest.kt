@@ -9,12 +9,12 @@ import javax.imageio.ImageIO
 object Watch {
     @JvmStatic fun main(args: Array<String>) {
         val folder = File(args[0]).apply { mkdirs() }
-        val area = allScreens().first()
+        val game = GameWindow()
         val until = System.nanoTime() + args[1].toLong() * 1_000_000_000
         val saved = mutableMapOf<Set<String>?, Int>()
         while (System.nanoTime() < until) {
             Thread.sleep(700)
-            if (!robloxIsRunningCached()) continue
+            val area = game.area() ?: continue
             val frame = area.capture()
             val bag = detectScreen(frame.halved()) as? GameScreen.Inventory ?: continue
             if (bag.petsTab || (saved[bag.types] ?: 0) >= 5) continue

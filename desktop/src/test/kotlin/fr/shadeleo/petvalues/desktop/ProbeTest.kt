@@ -18,8 +18,7 @@ class ProbeTest {
             println("fichier : ${detectScreen(frame)} en ${(System.nanoTime() - start) / 1_000_000} ms")
             return
         }
-        assertTrue(robloxIsRunning(), "Roblox n'est pas ouvert")
-        val area = allScreens().first()
+        val area = assertNotNull(GameWindow().area(), "Roblox n'est pas devant")
         var frame = area.capture()
         // Attend l'ouverture d'un panneau : beaucoup de bleu clair ou de blanc apparaît d'un coup.
         fun light(f: Frame) = (f.pixels.indices step 97).count { i ->

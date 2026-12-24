@@ -10,6 +10,9 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 
+/** Un programme de Windows, par son chemin complet : un faux programme du même nom, posé ailleurs, n'est jamais lancé. */
+internal fun windows(vararg path: String): String = java.nio.file.Path.of(System.getenv("SystemRoot") ?: "C:\\Windows", *path).toString()
+
 /** Lecture de texte fournie par Windows. L'image passe directement au programme, sans fichier. */
 class WindowsText : AutoCloseable {
     private var process: Process? = null
@@ -35,7 +38,7 @@ class WindowsText : AutoCloseable {
         }
     }
 
-    private fun start(): Process = ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", SCRIPT)
+    private fun start(): Process = ProcessBuilder(windows("System32", "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", SCRIPT)
         .redirectError(ProcessBuilder.Redirect.DISCARD).start().also { process = it; output = it.inputStream.bufferedReader() }
 
     override fun close() { process?.destroy(); process = null }

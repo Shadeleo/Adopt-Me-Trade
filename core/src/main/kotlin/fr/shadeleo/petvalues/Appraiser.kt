@@ -95,8 +95,10 @@ class Appraiser(
         null -> null
         is GameScreen.Trade -> {
             // Ton offre est à gauche, côté bouton « + » (vérifié en jeu).
-            val mine = screen.left.mapNotNull { inTrade(frame, it)?.copy(mine = true) }
-            val theirs = screen.right.mapNotNull { inTrade(frame, it)?.copy(mine = false) }
+            // Reconnaître un pet est long : toutes les cases sont lues en même temps, l'ordre est gardé.
+            val all = (screen.left.map { it to true } + screen.right.map { it to false }).parallelStream()
+                .map { (slot, mine) -> java.util.Optional.ofNullable(inTrade(frame, slot)?.copy(mine = mine)) }.collect(java.util.stream.Collectors.toList()).mapNotNull { it.orElse(null) }
+            val (mine, theirs) = all.partition { it.mine == true }
             // Une case cachée garde sa place en mémoire jusqu'à ce qu'elle soit de nouveau visible.
             seen = mine + theirs
             Reading(mine + theirs, evaluateTrade(mine.map { it.value }, theirs.map { it.value }), screen.area)
@@ -108,6 +110,10 @@ class Appraiser(
     }
 
     private var seen = emptyList<SlotValue>()
+    private companion object {
+        /** Bien moins que l'écart entre deux images d'un même pet (10), et entre deux pets différents (44). */
+        const val UNCHANGED = 4.0
+    }
 
     /**
      * Sous une fiche du jeu, on garde ce qui avait été lu à découvert. La fiche ne reste que le temps du survol :
@@ -117,6 +123,8 @@ class Appraiser(
         val before = seen.firstOrNull { kotlin.math.abs(it.box.x - slot.box.x) <= 6 && kotlin.math.abs(it.box.y - slot.box.y) <= 6 && kotlin.math.abs(it.box.width - slot.box.width) <= 6 }
         if (slot.covered && before != null) return before.copy(box = slot.box)
         if (slot.hidden) return null
+        // Rien n'a bougé dans cette case depuis la dernière lecture : inutile de chercher à nouveau dans toute la base.
+        if (before?.value != null && before.badges == slot.badges) Fingerprint.of(frame, slot.box).let { if (it.distance(before.print!!) <= UNCHANGED) return before.copy(box = slot.box) }
         val now = appraise(frame, slot)
         // Exactement la même image, mais une lecture ratée : rien n'a changé.
         val same = now.value == null && before?.value != null && before.print?.let {

@@ -34,7 +34,7 @@ Le fichier n'a pas encore de signature officielle. Si le **Contrôle intelligent
 2. Ouvre l'app, appuie sur « Activer », choisis Values Adopt Me et active l'option. Une seule fois suffit.
 3. Ouvre Roblox : les values s'affichent toutes seules. Aucun partage d'écran, donc un live peut tourner en même temps.
 
-Android affiche « Paramètre restreint » ? C'est sa protection pour les apps installées hors du Play Store. L'app t'explique comment l'autoriser pour elle seule. Avant Android 11, ou si tu préfères, le partage d'écran reste possible.
+Android affiche « Paramètre restreint » ? C'est sa protection pour les apps installées hors du Play Store. L'app t'explique comment l'autoriser pour elle seule. Il faut Android 11 ou plus.
 
 **iPhone et iPad** : impossible. iOS ne laisse pas une app dessiner par-dessus un jeu.
 
@@ -46,7 +46,7 @@ Tu peux changer une value avec le crayon, ou toute la base dans Excel avec le bo
 
 ## Vie privée
 
-L'écran est lu sur ton appareil seulement. Rien n'est envoyé. Sur Android, le service d'accessibilité sert à savoir quand Roblox est devant et à regarder l'image du jeu, rien d'autre. L'app ne va sur internet que si tu cliques sur le bouton de mise à jour, pour télécharger les values depuis GitHub. Elle ne clique jamais dans le jeu et ne le modifie pas. Les images des objets non reconnus restent sur ton PC, dans `ValuesAdoptMe/donnees/inconnus`.
+L'app ne regarde que la fenêtre de Roblox, et seulement quand le jeu est devant : jeu fermé ou caché, elle ne voit rien. L'image est lue sur ton appareil, jamais enregistrée ni envoyée. Sur Android, la seule autorisation est le service d'accessibilité, qui sert à ça et à rien d'autre. L'app ne va sur internet que si tu cliques sur le bouton de mise à jour, pour télécharger les values depuis GitHub. Elle ne clique jamais dans le jeu et ne le modifie pas. Ces values sont signées : l'app refuse tout fichier qui ne vient pas de nous, même si ce GitHub était piraté.
 
 ## Construire
 

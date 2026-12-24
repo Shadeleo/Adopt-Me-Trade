@@ -93,13 +93,33 @@ private fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;
 /** Un pet ou un objet du classeur, désigné par son nom et sa catégorie. */
 data class Item(val name: String, val type: String)
 
+/** Un classeur normal ne déclare jamais de type de document : c'est la porte d'entrée des fichiers XML piégés. */
+private fun refuseTraps(xml: ByteArray) {
+    val text = String(xml, Charsets.ISO_8859_1).replace("\u0000", "")
+    require("<!DOCTYPE" !in text && "<!ENTITY" !in text) { "classeur refusé" }
+}
+
 /** Ce que contient un classeur : pour chaque nom, ses values par version. Les cases vides ou illisibles sont absentes. */
 fun readExcel(bytes: ByteArray): Map<Item, Map<Badges, Double>> {
+    require(bytes.size <= 10_000_000) { "classeur trop gros" }
     val files = mutableMapOf<String, ByteArray>()
+    var room = 50_000_000
     ZipInputStream(bytes.inputStream()).use { zip ->
         while (true) {
             val entry = zip.nextEntry ?: break
-            if (entry.name.startsWith("xl/") && entry.name.endsWith(".xml") || entry.name.endsWith(".rels")) files[entry.name] = zip.readBytes()
+            if (entry.name.startsWith("xl/") && entry.name.endsWith(".xml") || entry.name.endsWith(".rels")) {
+                require(files.size < 200) { "trop de feuilles" }
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = zip.read(buffer)
+                    if (count < 0) break
+                    room -= count
+                    require(room >= 0) { "contenu trop gros" } // un petit fichier piégé peut se déplier en plusieurs gigaoctets
+                    out.write(buffer, 0, count)
+                }
+                files[entry.name] = out.toByteArray().also(::refuseTraps)
+            }
         }
     }
     val builder = DocumentBuilderFactory.newInstance().apply {
@@ -132,7 +152,7 @@ fun readExcel(bytes: ByteArray): Map<Item, Map<Badges, Double>> {
             }
         }
     }
-    fun number(text: String?) = text?.filterNot { it.isWhitespace() || it == '\u00A0' || it == '\u202F' }?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
+    fun number(text: String?) = text?.filterNot { it.isWhitespace() || it == '\u00A0' || it == '\u202F' }?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..HIGHEST }
     return buildMap {
         val pets = rows(PET_SHEET)
         val versions = pets.firstOrNull().orEmpty().mapNotNull { (column, title) -> VERSIONS.firstOrNull { title(it).equals(title, ignoreCase = true) }?.let { column to it } }

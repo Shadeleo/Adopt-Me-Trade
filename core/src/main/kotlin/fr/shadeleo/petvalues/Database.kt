@@ -41,13 +41,22 @@ fun PetDatabase.withFrost() = copy(pets = pets.map { pet ->
     else pet.copy(values = pet.values + pet.values.map { it.copy(system = ValueSystem.FROST, value = it.value / SHARK_PER_FROST) })
 })
 
+/** Aucune value ne s'en approche : au-delà, le chiffre est faux et tromperait le joueur. */
+const val HIGHEST = 1e7
+
+/** Une date trop avancée bloquerait toutes les mises à jour suivantes. Un jour de marge pour les horloges mal réglées. */
+fun PetDatabase.fromFuture(now: Long = System.currentTimeMillis()) = fetchedAtMillis > now + 86_400_000
+
 /** Renvoie les problèmes trouvés ; une liste vide signifie que la mise à jour est acceptable. */
 fun validateUpdate(new: PetDatabase, previous: PetDatabase?): List<String> = buildList {
+    if (new.fromFuture()) add("date dans le futur")
+    if (new.pets.size > 50_000) add("trop de pets")
+    if (new.pets.any { it.id.length > 200 || it.name.length > 200 }) add("nom trop long")
     if (new.pets.isEmpty()) add("base vide")
     if (new.pets.any { it.id.isBlank() || it.name.isBlank() }) add("pet sans identifiant ou sans nom")
     if (new.pets.distinctBy { it.id }.size != new.pets.size) add("identifiant en double")
     if (new.pets.any { it.values.isEmpty() }) add("pet sans value")
-    if (new.pets.any { pet -> pet.values.any { !it.value.isFinite() || it.value < 0 } }) add("value invalide")
+    if (new.pets.any { pet -> pet.values.any { !it.value.isFinite() || it.value !in 0.0..HIGHEST } }) add("value invalide")
     if (new.pets.any { pet -> pet.values.distinctBy { it.copy(value = 0.0) }.size != pet.values.size }) {
         add("variante en double")
     }

@@ -1,5 +1,7 @@
 package fr.shadeleo.petvalues.desktop
 
+import java.awt.GraphicsEnvironment
+import java.awt.Robot
 import fr.shadeleo.petvalues.*
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import java.awt.image.BufferedImage
@@ -44,4 +46,9 @@ class TimelineTest {
             ImageIO.write(image, "png", File(folder, "t0.png"))
         }
     }
+}
+
+private fun allScreens(): List<ScreenArea> = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map {
+    val config = it.defaultConfiguration
+    ScreenArea(Robot(it), config.bounds, config.defaultTransform.scaleX)
 }

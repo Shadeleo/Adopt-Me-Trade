@@ -1,17 +1,15 @@
 **PC (Windows)** : `Installer-Values-Adopt-Me.exe`. Une icône « Values Adopt Me » apparaît sur le Bureau. Le fichier n'est pas signé : Windows peut afficher un avertissement, et le Contrôle intelligent des applications le bloque s'il est activé. Ne désactive pas cette protection.
 
-**Android (téléphone et tablette)** : `Values-Adopt-Me.apk`. Testé sur un téléphone et une tablette simulés, avec des images du jeu. Si tu as installé la version 0.2.0, désinstalle-la d'abord : l'app a maintenant sa propre clé.
+**Android 11 et plus (téléphone et tablette)** : `Values-Adopt-Me.apk`. Installe-le par-dessus l'ancienne version, tes réglages restent. Si la bulle ne revient pas, ouvre l'app et appuie sur « Activer ».
 
-Les values et les images sont déjà dans les deux apps : rien à ajouter. Même design sur PC et sur mobile.
+**Corrigé sur téléphone : values décalées et qui clignotent.** Certains téléphones réduisent l'image du jeu pour aller plus vite, et l'app posait alors les values au mauvais endroit. Elle s'adapte maintenant à la taille réelle du jeu, sur tous les écrans, et attend que le sac soit bien ouvert avant d'afficher.
 
-**Nouveau sur Android : plus de partage d'écran.** Tu actives l'app une fois, puis les values apparaissent toutes seules quand Roblox s'ouvre. Tu peux faire un live ou enregistrer ton écran en même temps (Android 11 et plus).
+**Plus rapide :** la recherche du sac et du trade va environ deux fois plus vite, et l'app ne relit plus un trade où rien ne bouge.
 
-**Trades sur téléphone :** les values s'affichent enfin sur les pets. Le jeu y montre de grandes cases sur deux colonnes, que l'app ne connaissait pas. Le bandeau du résultat trouve toujours une place, même quand le trade remplit l'écran.
+**Seulement avec Roblox (PC et mobile) :** l'app ne regarde que la fenêtre du jeu, et seulement quand elle est devant. Jeu fermé, téléphone verrouillé ou autre app par-dessus : elle ne voit rien.
 
-**Plus fluide sur Android :** mêmes transitions que sur PC, et les étiquettes se cachent pendant que le sac défile au lieu de traîner sur le mauvais pet.
-
-**Le bouton de mise à jour.** Un clic dans le pop-up télécharge les dernières values, sans rien réinstaller. Tes propres changements sont gardés. 856 objets de plus sont reconnus.
-
-**Corrigé sur Android :** les values pouvaient ne jamais apparaître quand le téléphone passait en paysage. La bulle se range au bord et le panneau se replie seul pour ne plus cacher les pets.
-
-**Trades corrigés (PC et mobile) :** ouvrir l'inventaire n'efface plus les values du trade. Tes pets sont entourés de rouge quand tu perds, dans le trade comme dans l'inventaire. Le bandeau reste au-dessus et ne passe plus sur le trade. Un objet inconnu affiche « ? » au bout de deux secondes au lieu de charger sans fin.
+**Sécurité :**
+- Android : le partage d'écran a disparu. Il ne reste qu'une autorisation à activer, en plus d'internet pour la mise à jour des values.
+- Les values en ligne sont signées : l'app refuse tout fichier modifié, même si ce GitHub était piraté.
+- Les fichiers Excel piégés ou énormes sont refusés.
+- PC : plus aucune image d'objet non reconnu n'est gardée.

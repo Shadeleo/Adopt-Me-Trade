@@ -52,8 +52,10 @@ internal val Int.b get() = this and 255
 /** Renvoie null si ni un trade ni un inventaire ne sont visibles. */
 fun detectScreen(frame: Frame): GameScreen? {
     val regions = flatRegions(frame)
+    val orange = components(frame) { isOrange(it) }.map { it.first }
+    val green = lazy(LazyThreadSafetyMode.NONE) { components(frame) { isGreen(it) }.map { it.first } }
     // Le sac d'abord : pendant un trade, il s'ouvre par-dessus.
-    return detectBackpack(frame, regions) ?: detectTrade(frame, regions) ?: detectOldBackpack(frame)
+    return detectBackpack(frame, regions, orange, green) ?: detectTrade(frame, regions) ?: detectOldBackpack(frame, orange, green)
 }
 
 /** Seulement le trade, même si le sac est ouvert à côté. */
@@ -122,9 +124,9 @@ private class Side(val columns: Int, val size: Int, val gap: Double, val x: Doub
             if (!visible && !covered) continue
             // Sous une grille plus courte que l'autre, il n'y a pas de case : juste le fond de la fenêtre.
             if (!visible && box.y + box.height / 2 > panel.box.bottom && flat(frame, box)) continue
-            slots += Slot(box, if (covered) null else readBadges(frame, box), covered, hidden = !visible)
+            slots += Slot(box, null, covered, hidden = !visible)
         }
-        return slots
+        return withBadges(frame, slots)
     }
 
     companion object {
@@ -236,12 +238,11 @@ private val TABS = listOf(
 internal fun tabTypes(index: Int): Set<String>? = TABS.getOrNull(index)
 
 /** Le sac actuel : catégories en icônes sur deux colonnes, la deuxième étant « Pets ». */
-private fun detectBackpack(frame: Frame, regions: List<Region>): GameScreen.Inventory? {
-    fun buttons(test: (Int) -> Boolean) = components(frame, test = test).map { it.first }
-        .filter { it.width >= 24 && it.width.toDouble() / it.height in 1.1..2.2 }
-    val greens = buttons(::isGreen)
-    for (active in buttons(::isOrange)) {
-        val tabs = greens.filter {
+private fun detectBackpack(frame: Frame, regions: List<Region>, orange: List<Box>, green: Lazy<List<Box>>): GameScreen.Inventory? {
+    fun buttons(all: List<Box>) = all.filter { it.width >= 24 && it.width.toDouble() / it.height in 1.1..2.2 }
+    // Le bouton orange est celui de l'onglet ouvert : sans lui, inutile de chercher plus loin.
+    for (active in buttons(orange)) {
+        val tabs = buttons(green.value).filter {
             abs(it.width - active.width) <= active.width * 0.12 &&
                 abs(it.x - active.x) < active.width * 1.4 && abs(it.y - active.y) < active.width * 5
         } + active
@@ -290,15 +291,15 @@ private fun gridOf(squares: List<Box>, zone: Box, tabs: Box, background: Int, ac
 }
 
 /** L'ancien sac, à fond bleu clair, avec les noms des catégories en colonne. */
-private fun detectOldBackpack(frame: Frame): GameScreen.Inventory? {
+private fun detectOldBackpack(frame: Frame, orange: List<Box>, green: Lazy<List<Box>>): GameScreen.Inventory? {
+    fun tabs(all: List<Box>) = all.filter { it.width >= 50 && it.width.toDouble() / it.height in 2.5..6.5 }
+    val names = tabs(orange).ifEmpty { return null }
+    val greenTabs = tabs(green.value)
+    val active = names.firstOrNull { one ->
+        greenTabs.count { abs(it.x - one.x) < one.width / 5 && abs(it.width - one.width) < one.width / 4 } >= 2
+    } ?: return null
     val tiles = components(frame) { min(it.r, min(it.g, it.b)) >= 212 }
         .filter { (box, count) -> isSquare(box) && count > box.width * box.height * 0.18 }.map { it.first }
-    fun tabs(test: (Int) -> Boolean) = components(frame, test = test).map { it.first }
-        .filter { it.width >= 50 && it.width.toDouble() / it.height in 2.5..6.5 }
-    val greenTabs = tabs(::isGreen)
-    val active = tabs(::isOrange).firstOrNull { orange ->
-        greenTabs.count { abs(it.x - orange.x) < orange.width / 5 && abs(it.width - orange.width) < orange.width / 4 } >= 2
-    } ?: return null
     val column = greenTabs.filter { abs(it.x - active.x) < active.width / 5 }
     val slots = slots(frame, tiles.filter { it.x >= active.right })
     // Un panneau du jeu a aussi des lignes vertes et orange : il faut de vraies rangées de cases à côté.
@@ -354,41 +355,73 @@ private fun slots(frame: Frame, boxes: List<Box>): List<Slot> {
     return rows.flatMap { row ->
         val y = row.map { it.y }.sorted()[row.size / 2]
         row.sortedBy { it.x }.map { Box(it.x, y, min(size, frame.width - it.x), min(size, frame.height - y)) }
-    }.map { Slot(it, readBadges(frame, it)) }
+    }.let { all -> withBadges(frame, all.map { Slot(it, null) }) }
 }
 
+/** Lit les pastilles de toutes les cases en même temps, sauf celles qu'une fiche du jeu recouvre. L'ordre est gardé. */
+private fun withBadges(frame: Frame, slots: List<Slot>): List<Slot> =
+    slots.parallelStream().map { if (it.covered) it else it.copy(badges = readBadges(frame, it.box)) }.collect(java.util.stream.Collectors.toList())
+
 /** Zones de pixels voisins qui vérifient [test], avec leur nombre de pixels. */
-private fun components(
-    frame: Frame, zone: Box = Box(0, 0, frame.width, frame.height), test: (Int) -> Boolean,
-): List<Pair<Box, Int>> {
+private inline fun components(frame: Frame, zone: Box = Box(0, 0, frame.width, frame.height), test: (Int) -> Boolean): List<Pair<Box, Int>> {
     val open = BooleanArray(frame.pixels.size)
-    for (y in max(0, zone.y) until min(frame.height, zone.bottom)) for (x in max(0, zone.x) until min(frame.width, zone.right)) {
-        val index = y * frame.width + x
-        open[index] = test(frame.pixels[index])
-    }
-    val stack = IntArray(frame.pixels.size)
+    val left = max(0, zone.x); val right = min(frame.width, zone.right)
+    val rows = max(0, zone.y) until min(frame.height, zone.bottom)
+    for (y in rows) for (index in y * frame.width + left until y * frame.width + right) open[index] = test(frame.pixels[index])
+    val flood = Flood(frame.width, frame.height)
     val result = mutableListOf<Pair<Box, Int>>()
-    for (start in open.indices) {
-        if (!open[start]) continue
-        var top = 0
-        var count = 0
-        var x0 = frame.width; var y0 = frame.height; var x1 = 0; var y1 = 0
-        fun push(index: Int) { if (open[index]) { open[index] = false; stack[top++] = index } }
+    for (y in rows) for (start in y * frame.width + left until y * frame.width + right) if (open[start]) {
+        flood.fill(start, { open[it] }) { open[it] = false }
+        if (flood.count >= 200) result += flood.box to flood.count
+    }
+    return result
+}
+
+/**
+ * Parcourt une zone de pixels voisins, trait par trait : bien plus rapide que pixel par pixel, ce qui compte sur un téléphone.
+ * Le même objet sert pour toutes les zones d'une image.
+ */
+private class Flood(val width: Int, val height: Int) {
+    var stack = IntArray(4096)
+    var top = 0
+    var count = 0
+    private var x0 = 0; private var y0 = 0; private var x1 = 0; private var y1 = 0
+    val box get() = Box(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+
+    fun clear() { top = 0; count = 0; x0 = width; y0 = height; x1 = 0; y1 = 0 }
+    fun push(index: Int) { if (top == stack.size) stack = stack.copyOf(top * 2); stack[top++] = index }
+    fun line(from: Int, to: Int, y: Int) {
+        count += to - from + 1
+        if (from < x0) x0 = from
+        if (to > x1) x1 = to
+        if (y < y0) y0 = y
+        if (y > y1) y1 = y
+    }
+
+    /** [open] : ce pixel fait partie de la zone et n'a pas encore été pris. [take] le prend. */
+    inline fun fill(start: Int, open: (Int) -> Boolean, take: (Int) -> Unit) {
+        clear()
         push(start)
         while (top > 0) {
             val index = stack[--top]
-            val x = index % frame.width
-            val y = index / frame.width
-            count++
-            x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
-            if (x > 0) push(index - 1)
-            if (x < frame.width - 1) push(index + 1)
-            if (y > 0) push(index - frame.width)
-            if (y < frame.height - 1) push(index + frame.width)
+            if (!open(index)) continue
+            val y = index / width
+            val first = y * width; val last = first + width - 1
+            var a = index; while (a > first && open(a - 1)) a--
+            var b = index; while (b < last && open(b + 1)) b++
+            for (i in a..b) take(i)
+            line(a - first, b - first, y)
+            // Au-dessus et au-dessous, un seul départ par trait.
+            var side = -width
+            while (side <= width) {
+                if (y + (if (side < 0) -1 else 1) in 0 until height) {
+                    var inside = false
+                    for (i in a + side..b + side) { val now = open(i); if (now && !inside) push(i); inside = now }
+                }
+                side += 2 * width
+            }
         }
-        if (count >= 200) result += Box(x0, y0, x1 - x0 + 1, y1 - y0 + 1) to count
     }
-    return result
 }
 
 internal class Region(val box: Box, val count: Int, val color: Int)
@@ -397,38 +430,24 @@ internal fun close(a: Int, b: Int) = abs(a.r - b.r) <= 16 && abs(a.g - b.g) <= 1
 
 /** Zones de couleur unie. */
 internal fun flatRegions(frame: Frame): List<Region> {
-    val done = BooleanArray(frame.pixels.size)
-    val stack = IntArray(frame.pixels.size)
+    val pixels = frame.pixels
+    val done = BooleanArray(pixels.size)
+    val flood = Flood(frame.width, frame.height)
     val result = mutableListOf<Region>()
     for (start in done.indices) {
         if (done[start]) continue
-        val seed = frame.pixels[start]
-        var top = 0
-        var count = 0
-        var red = 0L; var green = 0L; var blue = 0L
-        var x0 = frame.width; var y0 = frame.height; var x1 = 0; var y1 = 0
-        fun push(index: Int) {
-            if (done[index]) return
-            if (!close(frame.pixels[index], seed)) return
-            done[index] = true
-            stack[top++] = index
+        val seed = pixels[start]
+        val red = seed.r; val green = seed.g; val blue = seed.b
+        var reds = 0L; var greens = 0L; var blues = 0L
+        flood.fill(start, { !done[it] && pixels[it].let { c -> c == seed || abs(c.r - red) <= 16 && abs(c.g - green) <= 16 && abs(c.b - blue) <= 16 } }) {
+            done[it] = true
+            val c = pixels[it]
+            reds += c.r; greens += c.g; blues += c.b
         }
-        push(start)
-        while (top > 0) {
-            val index = stack[--top]
-            val x = index % frame.width
-            val y = index / frame.width
-            count++
-            frame.pixels[index].let { red += it.r; green += it.g; blue += it.b }
-            x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
-            if (x > 0) push(index - 1)
-            if (x < frame.width - 1) push(index + 1)
-            if (y > 0) push(index - frame.width)
-            if (y < frame.height - 1) push(index + frame.width)
-        }
-        if (count >= 200) result += Region(Box(x0, y0, x1 - x0 + 1, y1 - y0 + 1), count,
+        val count = flood.count
+        if (count >= 200) result += Region(flood.box, count,
             // La moyenne, car le premier pixel est souvent sur un bord flou.
-            ((red / count).toInt() shl 16) or ((green / count).toInt() shl 8) or (blue / count).toInt())
+            ((reds / count).toInt() shl 16) or ((greens / count).toInt() shl 8) or (blues / count).toInt())
     }
     return result
 }
@@ -448,6 +467,19 @@ internal fun Frame.scaled(box: Box, size: Int) = IntArray(size * size) { i ->
 }
 
 private const val TILE = 72
+
+/** Un rond où chercher une pastille : la place de ses points, ceux du centre, ceux du bord, et leur secteur sur huit. */
+private class Disc(val radius: Double) {
+    val reach = radius.toInt()
+    private val points = (-reach..reach).flatMap { dy -> (-reach..reach).map { dx -> dx to dy } }.filter { (dx, dy) -> dx * dx + dy * dy <= radius * radius }
+    private fun spread(point: Pair<Int, Int>) = (point.first * point.first + point.second * point.second) / (radius * radius)
+    val dy = points.map { it.second }.toIntArray()
+    val shift = points.map { (dx, dy) -> dy * TILE + dx }.toIntArray()
+    val inner = points.map { spread(it) <= 0.3 }.toBooleanArray()
+    val outer = points.map { spread(it) >= 0.65 }.toBooleanArray()
+    val sector = points.map { (dx, dy) -> if (spread(dx to dy) < 0.5) -1 else (if (dx >= 0) 1 else 0) + (if (dy >= 0) 2 else 0) + (if (abs(dx) > abs(dy)) 4 else 0) }.toIntArray()
+}
+private val DISCS = listOf(Disc(5.0), Disc(6.0), Disc(7.2))
 private const val MIN_AROUND = 6 // secteurs sur 8
 
 private class Candidate(val kind: Char, val x: Int, val y: Int, val score: Double)
@@ -470,35 +502,40 @@ internal fun readBadges(frame: Frame, box: Box): Badges? {
     // Le coin de notre étiquette ne compte pas : sa couleur ne doit pas passer pour une pastille.
     val end = if (ourLabel(frame, box)) TILE * 41 / 100 else TILE * 31 / 100
     for (y in TILE * 68 / 100 until TILE) for (x in 0 until if (y < TILE * 74 / 100) TILE * 41 / 100 else end) pixels[y * TILE + x] = 0x808080
-    val kinds = CharArray(pixels.size) { badgeKind(pixels[it]) }
+    val kinds = IntArray(pixels.size) { if (it < TILE * 60 / 100 * TILE) -1 else KINDS.indexOf(badgeKind(pixels[it])) }
+    val lights = BooleanArray(pixels.size) { pixels[it].let { c -> min(c.r, min(c.g, c.b)) >= 150 } }
+    // Nombre de points colorés au-dessus et à gauche : dit tout de suite s'il peut y avoir une pastille à un endroit.
+    val sums = IntArray((TILE + 1) * (TILE + 1))
+    for (y in 0 until TILE) for (x in 0 until TILE) sums[(y + 1) * (TILE + 1) + x + 1] =
+        sums[y * (TILE + 1) + x + 1] + sums[(y + 1) * (TILE + 1) + x] - sums[y * (TILE + 1) + x] + if (kinds[y * TILE + x] >= 0) 1 else 0
+    val counts = IntArray(KINDS.length); val sectorSize = IntArray(8); val sectorKinds = IntArray(KINDS.length * 8)
     val found = mutableListOf<Candidate>()
     val faint = mutableListOf<Candidate>()
-    for (radius in doubleArrayOf(5.0, 6.0, 7.2)) {
-        val reach = radius.toInt()
+    for (disc in DISCS) {
+        val radius = disc.radius; val reach = disc.reach
         for (cy in (TILE * 0.74).toInt()..(TILE * 0.95).toInt()) for (cx in reach until TILE - reach) {
-            val counts = IntArray(5)
+            val y0 = (cy - reach) * (TILE + 1); val y1 = (min(TILE - 1, cy + reach) + 1) * (TILE + 1)
+            val colored = sums[y1 + cx + reach + 1] - sums[y1 + cx - reach] - sums[y0 + cx + reach + 1] + sums[y0 + cx - reach]
+            if (colored * 100 < reach * reach * 12) continue // même tous dans le rond, trop peu pour une pastille douteuse
+            counts.fill(0); sectorSize.fill(0); sectorKinds.fill(0)
             var total = 0
             var light = 0
             var inner = 0; var innerLight = 0
             var outer = 0; var outerLight = 0
-            val sectorSize = IntArray(8)
-            val sectorKinds = Array(5) { IntArray(8) }
-            for (dy in -reach..reach) for (dx in -reach..reach) {
-                if (dx * dx + dy * dy > radius * radius || cy + dy >= TILE) continue
-                val index = (cy + dy) * TILE + cx + dx
+            for (p in disc.shift.indices) {
+                if (cy + disc.dy[p] >= TILE) break
+                val index = cy * TILE + cx + disc.shift[p]
                 total++
-                val color = pixels[index]
-                val isLight = min(color.r, min(color.g, color.b)) >= 150
+                val isLight = lights[index]
                 if (isLight) light++
-                val spread = (dx * dx + dy * dy) / (radius * radius)
-                if (spread <= 0.3) { inner++; if (isLight) innerLight++ }
-                if (spread >= 0.65) { outer++; if (isLight) outerLight++ }
-                val kind = KINDS.indexOf(kinds[index])
+                if (disc.inner[p]) { inner++; if (isLight) innerLight++ }
+                if (disc.outer[p]) { outer++; if (isLight) outerLight++ }
+                val kind = kinds[index]
                 if (kind >= 0) counts[kind]++
-                if (spread >= 0.5) {
-                    val sector = (if (dx >= 0) 1 else 0) + (if (dy >= 0) 2 else 0) + (if (abs(dx) > abs(dy)) 4 else 0)
+                val sector = disc.sector[p]
+                if (sector >= 0) {
                     sectorSize[sector]++
-                    if (kind >= 0) sectorKinds[kind][sector]++
+                    if (kind >= 0) sectorKinds[kind * 8 + sector]++
                 }
             }
             // Une pastille contient une lettre blanche ; un pet de la même couleur, non.
@@ -509,7 +546,7 @@ internal fun readBadges(frame: Frame, box: Box): Badges? {
             KINDS.forEachIndexed { i, kind ->
                 val share = counts[i] / total.toDouble()
                 // La couleur doit faire tout le tour de la lettre.
-                val around = (0 until 8).count { sectorKinds[i][it] >= sectorSize[it] * 0.25 }
+                val around = (0 until 8).count { sectorKinds[i * 8 + it] >= sectorSize[it] * 0.25 }
                 val candidate = Candidate(kind, cx, cy, share + min(lightShare, 0.3) + radius / TILE)
                 if (share > 0.36 && centered && around >= MIN_AROUND) found += candidate else if (share > 0.12) faint += candidate
             }

@@ -4,6 +4,8 @@ build/
 .idea/
 local.properties
 *.jks
+*.pem
+cle.properties
 *.hprof
 *.apk
 *.exe

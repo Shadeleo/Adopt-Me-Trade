@@ -59,4 +59,16 @@ class ExcelTest {
         val later = mine + MyValue("Dog", Badges(), 5.0)
         assertTrue(MyValue("Dog", Badges(), 5.0) in site.withEdits(later, before, after))
     }
+
+    private fun zip(vararg files: Pair<String, ByteArray>) = java.io.ByteArrayOutputStream().also { out ->
+        java.util.zip.ZipOutputStream(out).use { zip -> files.forEach { (name, bytes) -> zip.putNextEntry(java.util.zip.ZipEntry(name)); zip.write(bytes) } }
+    }.toByteArray()
+
+    /** Un classeur de quelques kilo-octets qui se déplie en 80 Mo, ou qui veut faire lire un autre fichier. */
+    @Test fun classeursPiegesRefuses() {
+        assertFailsWith<IllegalArgumentException> { readExcel(zip("xl/workbook.xml" to ByteArray(80_000_000))) }
+        val trap = """<?xml version="1.0"?><!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]><a>&x;</a>"""
+        for (code in listOf(Charsets.UTF_8, Charsets.UTF_16, Charsets.UTF_16LE)) assertFailsWith<IllegalArgumentException> { readExcel(zip("xl/workbook.xml" to trap.toByteArray(code))) }
+        assertFailsWith<IllegalArgumentException> { readExcel(zip(*(0..300).map { "xl/$it.xml" to ByteArray(1) }.toTypedArray())) }
+    }
 }
