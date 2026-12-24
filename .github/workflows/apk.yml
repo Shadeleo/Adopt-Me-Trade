@@ -1,0 +1,16 @@
+name: Ajouter l'app Android
+on:
+  push:
+    branches: [apk]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - run: gh release upload "$(cat version.txt)" Values-Adopt-Me.apk --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
