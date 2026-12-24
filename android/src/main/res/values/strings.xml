@@ -1,1 +1,5 @@
-<resources><string name="app_name">Values Adopt Me</string></resources>
+<resources>
+    <string name="app_name">Values Adopt Me</string>
+    <string name="reader_summary">Affiche les values sur tes pets dans Roblox</string>
+    <string name="reader_description">Quand Roblox est ouvert, l\'app regarde l\'image du jeu pour afficher la value de tes pets et le résultat de tes trades.\n\n• Rien n\'est capturé en dehors de Roblox.\n• Les images restent sur ton appareil : rien n\'est enregistré ni envoyé.\n• L\'app n\'appuie jamais à ta place et ne lit pas ce que tu tapes.</string>
+</resources>

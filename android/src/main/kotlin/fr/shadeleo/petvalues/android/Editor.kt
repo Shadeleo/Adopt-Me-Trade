@@ -15,7 +15,7 @@ import android.widget.*
 import fr.shadeleo.petvalues.*
 
 /** Attend un appui sur un pet du jeu. Pendant ce temps, l'appui n'arrive pas dans le jeu. */
-class PetPicker(private val context: Context, private val windows: WindowManager, private val current: () -> Reading?, private val onPick: (SlotValue?) -> Unit) {
+class PetPicker(private val context: Context, private val windows: WindowManager, private val type: Int, private val current: () -> Reading?, private val onPick: (SlotValue?) -> Unit) {
     private var view: View? = null
 
     fun start() {
@@ -31,7 +31,7 @@ class PetPicker(private val context: Context, private val windows: WindowManager
             }
         }
         windows.addView(view, WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT))
+            type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT))
     }
 
     fun stop() { view?.let(windows::removeView); view = null }
@@ -39,7 +39,7 @@ class PetPicker(private val context: Context, private val windows: WindowManager
 
 /** La même petite fenêtre que sur PC pour corriger un pet : son image, son nom, sa value. */
 class EditCard(
-    base: Context, private val windows: WindowManager, private val slot: SlotValue, private val image: Bitmap?, private val database: PetDatabase,
+    base: Context, private val windows: WindowManager, private val type: Int, private val slot: SlotValue, private val image: Bitmap?, private val database: PetDatabase,
     private val system: ValueSystem, private val onReset: () -> Unit, private val onSave: (Correction) -> Unit, private val onClose: () -> Unit,
 ) {
     private val context = ContextThemeWrapper(base, android.R.style.Theme_DeviceDefault_Light)
@@ -117,7 +117,7 @@ class EditCard(
         card.pivotX = 0f; card.pivotY = 0f; card.scaleX = fit; card.scaleY = fit
         val frame = FrameLayout(context).apply { clipChildren = false; addView(card, FrameLayout.LayoutParams(context.dp(EDIT_WIDE), context.dp(EDIT_TALL))) }
         // En haut : le clavier ne la cache pas.
-        windows.addView(frame, WindowManager.LayoutParams(width, height, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply {
+        windows.addView(frame, WindowManager.LayoutParams(width, height, type, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = context.dp(12)
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE

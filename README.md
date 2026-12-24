@@ -31,8 +31,10 @@ Le fichier n'a pas encore de signature officielle. Si le **Contrôle intelligent
 **Android (téléphone et tablette)**
 
 1. Ouvre `Values-Adopt-Me.apk` et accepte l'installation depuis ton navigateur si Android le demande.
-2. Autorise l'affichage au-dessus des autres apps.
-3. Appuie sur « Jouer » et partage tout l'écran : Roblox s'ouvre tout seul.
+2. Ouvre l'app, appuie sur « Activer », choisis Values Adopt Me et active l'option. Une seule fois suffit.
+3. Ouvre Roblox : les values s'affichent toutes seules. Aucun partage d'écran, donc un live peut tourner en même temps.
+
+Android affiche « Paramètre restreint » ? C'est sa protection pour les apps installées hors du Play Store. L'app t'explique comment l'autoriser pour elle seule. Avant Android 11, ou si tu préfères, le partage d'écran reste possible.
 
 **iPhone et iPad** : impossible. iOS ne laisse pas une app dessiner par-dessus un jeu.
 
@@ -44,7 +46,7 @@ Tu peux changer une value avec le crayon, ou toute la base dans Excel avec le bo
 
 ## Vie privée
 
-L'écran est lu sur ton appareil seulement. Rien n'est envoyé. L'app ne va sur internet que si tu cliques sur le bouton de mise à jour, pour télécharger les values depuis GitHub. Elle ne clique jamais dans le jeu et ne le modifie pas. Les images des objets non reconnus restent sur ton PC, dans `ValuesAdoptMe/donnees/inconnus`.
+L'écran est lu sur ton appareil seulement. Rien n'est envoyé. Sur Android, le service d'accessibilité sert à savoir quand Roblox est devant et à regarder l'image du jeu, rien d'autre. L'app ne va sur internet que si tu cliques sur le bouton de mise à jour, pour télécharger les values depuis GitHub. Elle ne clique jamais dans le jeu et ne le modifie pas. Les images des objets non reconnus restent sur ton PC, dans `ValuesAdoptMe/donnees/inconnus`.
 
 ## Construire
 

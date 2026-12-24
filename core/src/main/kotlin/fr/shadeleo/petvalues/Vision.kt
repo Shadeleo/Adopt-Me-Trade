@@ -60,49 +60,112 @@ fun detectScreen(frame: Frame): GameScreen? {
 fun detectTrade(frame: Frame): GameScreen.Trade? = detectTrade(frame, flatRegions(frame))
 
 /**
- * Un trade : deux grilles jumelles, côte à côte, à trois colonnes.
- * Les couleurs ne servent pas, car elles changent (bleu, gris...).
+ * Un trade : deux grilles jumelles, côte à côte. Sur PC, trois colonnes. Sur téléphone, chaque côté a deux colonnes
+ * de grandes cases tant qu'il porte peu de pets, puis trois. Les couleurs ne servent pas, car elles changent (bleu, gris...).
  */
 private fun detectTrade(frame: Frame, regions: List<Region>): GameScreen.Trade? {
     val grids = regions.filter {
         it.box.width >= 100 && it.box.width.toDouble() / it.box.height in 0.5..1.7 &&
-            it.count.toDouble() / (it.box.width * it.box.height) in 0.04..0.4 // seulement les traits de la grille
+            it.count.toDouble() / (it.box.width * it.box.height) in 0.03..0.4 // seulement les traits de la grille
     }.map { Region(trimTop(frame, it), it.count, it.color) }
     for (left in grids) for (right in grids) {
         val width = left.box.width
-        if (right.box.x - left.box.right !in 1..width) continue
+        // Sur l'écran de confirmation, les grilles sont plus petites et plus écartées.
+        if (right.box.x - left.box.right !in 1..width * 3 / 2) continue
         if (abs(width - right.box.width) > width * 0.05 || abs(left.box.y - right.box.y) > width * 0.05) continue
-        val sizes = listOf(left, right).flatMap { squares(frame, it.box, it.color) }.map { it.width }
-            .filter { width / it.toDouble() in 3.0..3.7 }.sorted()
-        if (sizes.isEmpty()) continue
-        val size = sizes[sizes.size / 2]
         // Une bulle peut cacher le bas d'une des grilles : elles ont la même hauteur.
         val height = max(left.box.height, right.box.height)
-        var clear = true
-        // Toutes les cases sont lues par calcul : même cachée par la coche verte, aucune n'est oubliée.
-        fun cells(panel: Region): List<Slot> {
-            val gap = (panel.box.width - 3 * size) / 4.0
-            val rows = ((height - gap) / (size + gap)).roundToInt()
-            val boxes = (0 until rows * 3).map { i ->
-                Box((panel.box.x + gap + i % 3 * (size + gap)).roundToInt(), (panel.box.y + gap + i / 3 * (size + gap)).roundToInt(), size, size)
-            }.filter { it.bottom <= frame.height && it.right <= frame.width }
-            val slots = mutableListOf<Slot>()
-            // La cloche du jeu et sa pastille mordent souvent sur le bas de la grille : ce trait-là ne compte pas.
-            if (boxes.take(9).withIndex().any { (i, box) -> covered(frame, box, gap, panel.color, tick = false, foot = i < 6) }) clear = false
-            for (box in boxes) {
-                if (emptyTop(frame, box)) break // les pets se rangent dans l'ordre : rien après une case vide
-                val covered = covered(frame, box, gap, panel.color)
-                val visible = hasPet(frame, box)
-                if (!visible && !covered) continue
-                // Sous une grille plus courte que l'autre, il n'y a pas de case : juste le fond de la fenêtre.
-                if (!visible && box.y + box.height / 2 > panel.box.bottom && flat(frame, box)) continue
-                slots += Slot(box, if (covered) null else readBadges(frame, box), covered, hidden = !visible)
-            }
-            return slots
-        }
-        return GameScreen.Trade(cells(left), cells(right), around(listOf(left.box, right.box)), clear)
+        val a = Side.of(frame, left, height); val b = Side.of(frame, right, height)
+        // Un côté tout caché : ses colonnes se lisent sur les traits, sinon il prend la forme de l'autre.
+        if (a == null && b == null) continue
+        val mine = a ?: Side.lines(frame, left, height, b!!) ?: b!!.beside(left.box)
+        val theirs = b ?: Side.lines(frame, right, height, a!!) ?: a!!.beside(right.box)
+        val clear = listOf(left to mine, right to theirs).all { (panel, side) -> side.clear(frame, panel) }
+        return GameScreen.Trade(mine.cells(frame, left), theirs.cells(frame, right), around(listOf(left.box, right.box)), clear)
     }
     return null
+}
+
+/** Les cases d'un côté du trade : [columns] colonnes, première case en [x], [y]. [top] et [bottom] : bords de la grille. */
+private class Side(val columns: Int, val size: Int, val gap: Double, val x: Double, val y: Double, val top: Int, val bottom: Int, val bar: Boolean = false) {
+    private val pitch = size + gap
+    fun beside(box: Box) = Side(columns, size, gap, box.x + gap, box.y + gap, box.y, box.y + bottom - top)
+
+    // Toutes les cases sont lues par calcul : même cachée par la coche verte, aucune n'est oubliée.
+    private fun boxes(frame: Frame): List<Box> {
+        val rows = if (abs(y - top - gap) < 2) ((bottom - top - gap) / pitch).let { full ->
+            // Une rangée coupée en bas : la grille défile, il reste des pets à voir.
+            if (bar && full - full.toInt() > 0.06) full.toInt() + 1 else full.roundToInt()
+        } else ((bottom - y - size * 0.2) / pitch).toInt() + 1
+        return (0 until rows * columns).map { i -> Box((x + i % columns * pitch).roundToInt(), (y + i / columns * pitch).roundToInt(), size, size) }
+            .filter { it.bottom <= frame.height && it.right <= frame.width && it.y >= 0 }
+    }
+
+    /** Case coupée par le bord d'une grille qui défile. */
+    private fun cut(box: Box) = box.y < top || box.bottom > bottom + gap
+
+    fun clear(frame: Frame, panel: Region): Boolean {
+        val whole = boxes(frame).filter { !cut(it) }.take(columns * columns)
+        // La cloche du jeu et sa pastille mordent souvent sur le bas de la grille : ce trait-là ne compte pas.
+        return whole.withIndex().none { (i, box) -> covered(frame, box, gap, panel.color, tick = false, foot = i < columns * (columns - 1)) }
+    }
+
+    fun cells(frame: Frame, panel: Region): List<Slot> {
+        val slots = mutableListOf<Slot>()
+        for (box in boxes(frame)) {
+            val above = box.y < top
+            if (!above && (emptyTop(frame, box) || emptyUnderTick(frame, box))) break // les pets se rangent dans l'ordre : rien après une case vide
+            // À moitié visible, un pet pourrait être confondu : il compte comme caché, et le total reste incomplet.
+            if (cut(box)) { slots += Slot(box, null, covered = true, hidden = false); continue }
+            val covered = covered(frame, box, gap, panel.color)
+            val visible = hasPet(frame, box)
+            if (!visible && !covered) continue
+            // Sous une grille plus courte que l'autre, il n'y a pas de case : juste le fond de la fenêtre.
+            if (!visible && box.y + box.height / 2 > panel.box.bottom && flat(frame, box)) continue
+            slots += Slot(box, if (covered) null else readBadges(frame, box), covered, hidden = !visible)
+        }
+        return slots
+    }
+
+    companion object {
+        /** Compte les colonnes d'après les traits entre elles, là où la coche verte ne passe pas. */
+        fun lines(frame: Frame, panel: Region, height: Int, other: Side): Side? {
+            val box = panel.box
+            fun line(x: Int): Double {
+                val seen = (box.y until min(frame.height, box.bottom) step 2).map { frame.pixels[it * frame.width + x] }.filter { !isGreen(it) }
+                return if (seen.isEmpty()) 0.0 else seen.count { close(it, panel.color) } / seen.size.toDouble()
+            }
+            val two = line(box.centerX); val three = min(line(box.x + (box.width + other.gap / 2).toInt() / 3), line(box.right - (box.width + other.gap / 2).toInt() / 3))
+            val columns = if (two > 0.7 && two > three) 2 else if (three > 0.7) 3 else return null
+            val size = ((box.width - (columns + 1) * other.gap) / columns).roundToInt()
+            return Side(columns, size, other.gap, box.x + other.gap, box.y + other.gap, box.y, box.y + height)
+        }
+
+        fun of(frame: Frame, panel: Region, height: Int): Side? {
+            val box = panel.box
+            val found = squares(frame, box, panel.color).filter { box.width / it.width.toDouble() in 2.0..4.2 }
+            if (found.isEmpty()) return null
+            val size = found.map { it.width }.sorted()[found.size / 2]
+            val whole = found.filter { abs(it.width - size) <= max(2, size / 25) }
+            val ratio = box.width / size.toDouble()
+            // Entre les deux, ce n'est pas une grille de trade. Au-delà de 3,7, une barre de défilement prend la place à droite.
+            val columns = if (ratio < 2.6) 2 else if (ratio >= 3.0) 3 else return null
+            var gap = (box.width - columns * size) / (columns + 1.0)
+            val margin = whole.minOf { it.x } - box.x
+            val steps = whole.map { it.x }.distinct().sorted().zipWithNext { a, b -> b - a - size }.filter { it in 1..size / 3 }.sorted()
+            val step = steps.getOrNull(steps.size / 2) ?: gap.roundToInt()
+            val bar = columns == 3 && margin <= step * 2 && box.width - margin - 3 * size - 2 * step > step * 1.6 + 3
+            if (bar) gap = step.toDouble()
+            val top = box.y + gap
+            // La grille a défilé si aucune rangée n'est à sa place.
+            val pitch = size + gap
+            val shifts = whole.map { (it.y - top).mod(pitch) }.sorted()
+            val shift = shifts[shifts.size / 2]
+            val scrolled = bar && shift > size * 0.05 && shift < pitch - size * 0.05
+            return Side(columns, size, gap, box.x + if (bar) margin.toDouble() else gap,
+                if (scrolled) top + shift - (if (shift > size * 0.2) pitch else 0.0) else top, box.y, box.y + height, bar)
+        }
+    }
 }
 
 /** Le bas d'une lettre du pseudo (g, j, p...) peut toucher le cadre : on part du premier trait complet. */
@@ -124,9 +187,25 @@ private fun flat(frame: Frame, box: Box): Boolean {
 private fun emptyTop(frame: Frame, box: Box): Boolean {
     val ys = box.y + box.height / 12..box.y + box.height / 5
     val xs = box.x + box.width / 6..box.right - box.width / 6
-    val first = frame.pixels[ys.first * frame.width + xs.first]
+    // La grande coche verte « accepté » peut passer dessus : on juge sur le reste.
+    val seen = ys.flatMap { y -> xs.map { x -> frame.pixels[y * frame.width + x] } }.filter { !isGreen(it) }
+    if (seen.size * 3 < ys.count() * xs.count()) return false
+    val first = seen[0]
     if (min(first.r, min(first.g, first.b)) >= 212 || max(first.r, max(first.g, first.b)) - min(first.r, min(first.g, first.b)) > 40) return false
-    return ys.all { y -> xs.all { x -> close(frame.pixels[y * frame.width + x], first) } }
+    val others = seen.count { !close(it, first) }
+    return if (seen.size == ys.count() * xs.count()) others == 0 else others * 5 <= seen.size
+}
+
+/** Case vide sous la grande coche verte : hors du vert, une seule couleur, et pas le fond clair d'un pet. */
+private fun emptyUnderTick(frame: Frame, box: Box): Boolean {
+    val inside = Box(box.x + box.width / 12, box.y + box.height / 12, box.width * 5 / 6, box.height * 5 / 6)
+    if (inside.bottom > frame.height || inside.right > frame.width) return false
+    val pixels = frame.scaled(inside, 24)
+    val rest = pixels.filter { !isGreen(it) }
+    if (rest.size > pixels.size * 0.95 || rest.size < pixels.size * 0.25) return false
+    val color = rest.sortedBy { it.g }[rest.size / 2]
+    if (min(color.r, min(color.g, color.b)) >= 212) return false
+    return rest.count { close(it, color) } >= rest.size * 0.8
 }
 
 /** Vrai si une fiche ou une bulle passe sur le cadre de la case : un badge pourrait être caché. Sans [tick], la coche verte « accepté » ne compte pas. */

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Seulement savoir quand Roblox est devant, et en faire des captures. Ni gestes, ni textes tapés. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged"
+    android:accessibilityFeedbackType="feedbackVisual"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
+    android:description="@string/reader_description"
+    android:summary="@string/reader_summary"
+    android:notificationTimeout="50"
+    android:settingsActivity="fr.shadeleo.petvalues.android.MainActivity" />

@@ -114,7 +114,7 @@ class Appraiser(
      * dès qu'elle part, la case est relue. Null si la case cachée n'avait pas de pet.
      */
     private fun inTrade(frame: Frame, slot: Slot): SlotValue? {
-        val before = seen.firstOrNull { kotlin.math.abs(it.box.x - slot.box.x) <= 6 && kotlin.math.abs(it.box.y - slot.box.y) <= 6 }
+        val before = seen.firstOrNull { kotlin.math.abs(it.box.x - slot.box.x) <= 6 && kotlin.math.abs(it.box.y - slot.box.y) <= 6 && kotlin.math.abs(it.box.width - slot.box.width) <= 6 }
         if (slot.covered && before != null) return before.copy(box = slot.box)
         if (slot.hidden) return null
         val now = appraise(frame, slot)

@@ -1,39 +1,28 @@
 package fr.shadeleo.petvalues.android
 
-import android.content.Context
-import android.graphics.PixelFormat
-import android.graphics.Point
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
-import android.media.Image
-import android.media.ImageReader
-import android.media.projection.MediaProjection
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import fr.shadeleo.petvalues.*
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Lit l'écran que le joueur a accepté de partager et dit quoi afficher. Rien n'est enregistré ni envoyé.
+ * Lit les images du jeu et dit quoi afficher. Rien n'est enregistré ni envoyé.
  * [onReading] reçoit null quand il n'y a plus ni sac ni trade ; les places sont en pixels de l'écran.
+ * Son deuxième paramètre est faux tant que le sac défile et que les places ne sont pas sûres.
  */
-class Scanner(
-    context: Context, private val projection: MediaProjection, private val screen: () -> Point,
-    private val active: () -> Boolean, private val onReading: (Reading?) -> Unit,
-) {
-    private val density = context.resources.displayMetrics.densityDpi
+class Scanner(private val eye: Eye, private val active: () -> Boolean, private val onReading: (Reading?, Boolean) -> Unit) {
     private val thread = HandlerThread("lecture").apply { start() }
     private val handler = Handler(thread.looper)
     private val worker = Executors.newSingleThreadExecutor()
     private val stabilizer = LabelStabilizer()
     private var readers = mutableMapOf<Set<String>?, GridReader>()
     @Volatile private var appraiser: Appraiser? = null
-    private var size = Point()
     private var scale = 1.0
-    private var images: ImageReader? = null
-    private var display: VirtualDisplay? = null
+    private var left = 0
+    private var top = 0
     @Volatile private var frame: Frame? = null
     private var grid: Grid? = null
     private var area = Box(0, 0, 0, 0)
@@ -48,89 +37,59 @@ class Scanner(
         progress = -1
     }
 
-    fun start() = handler.post { if (follow()) step() }
+    fun start() = handler.post { eye.start(handler); step() }
 
     fun stop() {
         handler.removeCallbacksAndMessages(null)
-        handler.post { display?.release(); images?.close(); worker.shutdown(); thread.quitSafely() }
+        handler.post { eye.stop(); worker.shutdown(); thread.quitSafely() }
     }
 
-    /** L'image suit la taille de l'écran. 720 points de haut suffisent pour lire, et ménagent le téléphone. */
-    private fun follow(): Boolean {
-        val now = screen()
-        if (now == size) return true
-        size = now
-        repairs = 0
-        return open(now, 0)
-    }
-
-    /**
-     * Pendant une rotation, Android garde parfois l'ancien cadrage : l'image arrive décalée, avec de grandes bandes noires, et le reste.
-     * Demander une taille à peine différente l'oblige à tout recadrer. Trois essais au plus : un jeu peut avoir de vraies bandes noires.
-     */
-    private fun repair(now: Frame): Boolean {
-        if (repairs >= 3 || now.width > now.height != size.x > size.y || System.nanoTime() - openedAt < 400_000_000 || !shifted(now)) return false
-        repairs++
-        android.util.Log.i("Values", "Image décalée, recadrage $repairs")
-        frame = null
-        return open(size, if (repairs % 2 == 1) 2 else 0)
-    }
-
-    private fun shifted(now: Frame): Boolean {
-        fun black(x: Int, y: Int) = now.pixels[y * now.width + x] and 0xFFFFFF == 0
-        val w = now.width; val h = now.height
-        fun column(x: Int) = (0 until h step 9).all { black(x, it) }
-        fun row(y: Int) = (0 until w step 9).all { black(it, y) }
-        return column(w - 1) && column(w * 7 / 8) || column(0) && column(w / 8) || row(0) && row(h / 8) || row(h - 1) && row(h * 7 / 8)
-    }
-    private var repairs = 0
-    private var openedAt = 0L
-
-    private fun open(now: Point, less: Int): Boolean {
-        openedAt = System.nanoTime()
-        scale = max(1.0, min(now.x, now.y) / 720.0)
-        val width = ((now.x / scale).toInt() and 1.inv()) - less; val height = (now.y / scale).toInt() and 1.inv()
-        val next = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-        val before = images
-        images = next
-        try {
-            display?.apply { resize(width, height, density); surface = next.surface }
-                ?: run { display = projection.createVirtualDisplay("lecture", width, height, density, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, next.surface, null, handler) }
-        } catch (error: SecurityException) { // le partage vient d'être arrêté
-            android.util.Log.w("Values", "Partage arrêté", error)
-            return false
-        }
-        before?.close()
-        forget()
-        return true
-    }
-
-    private val loop = Runnable { if (follow()) step() }
+    private val loop = Runnable { step() }
 
     /** Pendant une correction, le clavier et la fenêtre cachent le jeu : on garde ce qui est affiché. */
     @Volatile var paused = false
 
+    /** Le doigt vient de toucher le jeu : le sac va peut-être défiler. */
+    @Volatile private var touchedAt = 0L
+    @Volatile private var hidden = false
+    fun touched() { if (eye.slow) { touchedAt = SystemClock.uptimeMillis(); hidden = true } }
+    /** Les places des cases n'ont pas bougé entre les deux dernières images, prises après le dernier appui. */
+    private var still = true
+    private var boxes = emptyList<Box>()
+
     private fun step() {
-        val image = images?.acquireLatestImage()
-        if (paused) { image?.close(); handler.postDelayed(loop, 100); return }
+        if (paused || !active()) {
+            if (!paused) forget()
+            handler.postDelayed(loop, if (paused) 100 else 250)
+            return
+        }
         // Android n'envoie une image que si l'écran change : sans nouvelle image, on ne relit que si une analyse vient de finir.
-        val fresh = image?.use(::copy)
-        // L'image décalée peut être la dernière reçue : on la vérifie même si l'écran ne bouge plus.
-        if ((fresh ?: frame)?.let(::repair) == true) { handler.postDelayed(loop, 60); return }
-        if (fresh != null) { behind(fresh); frame = fresh }
+        val shot = eye.next(busy = showing || stabilizing)
+        val fresh = shot?.frame
+        if (shot != null) {
+            val before = frame
+            if (before != null && (before.width != shot.frame.width || before.height != shot.frame.height) || scale != shot.scale || left != shot.left || top != shot.top) { forget(); frame = null }
+            scale = shot.scale; left = shot.left; top = shot.top
+            if (!shot.clean) behind(shot.frame)
+            frame = shot.frame
+            shotAt = shot.at; ours = !shot.clean
+        }
         val seen = frame
         val reader = grid?.let { reader(it.types) }
         when {
-            !active() || appraiser == null -> forget()
+            appraiser == null -> forget()
             seen == null -> {}
-            fresh != null || reader != null && reader.progress.get() != progress || grid == null && stabilizing || grid != null && lost > 0 -> read(seen)
+            fresh != null || reader != null && reader.progress.get() != progress || grid == null && stabilizing || grid != null && lost > 0 && !eye.slow -> read(seen, fresh != null)
         }
-        handler.postDelayed(loop, if (!active()) 250 else if (quiet > 15) 150 else if (grid != null) 12 else 60)
+        handler.postDelayed(loop, if (eye.slow) 25 else if (quiet > 15) 150 else if (grid != null) 12 else 60)
     }
+    private var shotAt = 0L
+    /** Nos fenêtres sont dans la dernière image. */
+    private var ours = true
 
     /** Places de nos propres fenêtres à l'écran, à mettre à jour avant de les montrer ou de les déplacer. */
     @Volatile var covers: List<Box> = emptyList()
-    private fun Box.small() = Box((x / scale).toInt() - 2, (y / scale).toInt() - 2, (width / scale).toInt() + 5, (height / scale).toInt() + 5)
+    private fun Box.small() = Box(((x - left) / scale).toInt() - 2, ((y - top) / scale).toInt() - 2, (width / scale).toInt() + 5, (height / scale).toInt() + 5)
     private fun touches(a: Box, b: Box) = a.x < b.right && b.x < a.right && a.y < b.bottom && b.y < a.bottom
 
     /**
@@ -162,13 +121,13 @@ class Scanner(
 
     private fun reader(types: Set<String>?) = readers.getOrPut(types) { GridReader(appraiser!!, types, worker) }
 
-    private fun read(seen: Frame) {
+    private fun read(seen: Frame, fresh: Boolean) {
         val open = grid
         if (open != null) {
             when (open.tab(seen)) {
-                Grid.Tab.OPEN -> { lost = 0; return bag(seen, open) }
-                Grid.Tab.CHANGED -> open.switched(seen)?.let { grid = it; lost = 0; return bag(seen, it) }
-                Grid.Tab.HIDDEN -> if (++lost < 6) return
+                Grid.Tab.OPEN -> { lost = 0; return bag(seen, open, fresh) }
+                Grid.Tab.CHANGED -> open.switched(seen)?.let { grid = it; lost = 0; return bag(seen, it, fresh) }
+                Grid.Tab.HIDDEN -> if (++lost < if (eye.slow) 2 else 6) return
             }
             grid = null
         }
@@ -181,7 +140,7 @@ class Scanner(
         if (screen is GameScreen.Inventory && screen.grid != null) {
             grid = screen.grid; area = screen.area; lost = 0
             stabilizer.reset()
-            return bag(seen, screen.grid!!)
+            return bag(seen, screen.grid!!, fresh)
         }
         val result = stabilizer.update(appraiser!!.read(seen, screen))
         stabilizing = result != null && (result.settling || stabilizer.doubtful) || screen == null && result != null
@@ -197,7 +156,7 @@ class Scanner(
     private fun gone(now: Frame): Boolean {
         val (before, zone) = shown ?: return false
         if (before.width != now.width || before.height != now.height) return true
-        val covers = covers.map { it.small() }
+        val covers = if (ours) covers.map { it.small() } else emptyList()
         var seen = 0; var changed = 0
         for (y in max(0, zone.y) until min(now.height, zone.bottom) step 7) for (x in max(0, zone.x) until min(now.width, zone.right) step 7) {
             if (covers.any { x in it.x until it.right && y in it.y until it.bottom }) continue
@@ -226,28 +185,38 @@ class Scanner(
         return true
     }
 
-    private fun bag(seen: Frame, open: Grid) {
+    private fun bag(seen: Frame, open: Grid, fresh: Boolean) {
         val reader = reader(open.types)
         progress = reader.progress.get()
-        val covers = covers.map { it.small() }
-        publish(Reading(reader.read(seen, open).filter { slot -> covers.none { touches(it, slot.box) } }, null, area, open, open.petsTab, types = open.types))
+        val covers = if (ours) covers.map { it.small() } else emptyList()
+        val found = reader.read(seen, open)
+        if (fresh && eye.slow) {
+            val now = found.map { it.box }
+            still = shotAt > touchedAt + 60 && now == boxes
+            boxes = now
+        }
+        publish(Reading(found.filter { slot -> covers.none { touches(it, slot.box) } }, null, area, open, open.petsTab, types = open.types), still)
     }
 
-    private fun publish(reading: Reading) {
-        fun Box.real() = Box((x * scale).toInt(), (y * scale).toInt(), (width * scale).toInt(), (height * scale).toInt())
+    private fun publish(reading: Reading, still: Boolean = true) {
+        fun Box.real() = Box(left + (x * scale).toInt(), top + (y * scale).toInt(), (width * scale).toInt(), (height * scale).toInt())
         val next = reading.copy(labels = reading.labels.map { it.copy(box = it.box.real(), print = null) }, area = reading.area.real(), grid = null)
         prints = reading.labels.associate { it.box.real() to it.print }
-        if (showing && next == last) { quiet++; return }
-        quiet = 0; last = next; showing = true
-        onReading(next)
+        val back = hidden && still && shotAt > touchedAt
+        if (showing && next == last && still == lastStill && !back) { quiet++; return }
+        if (back) hidden = false
+        quiet = 0; last = next; lastStill = still; showing = true
+        onReading(next, still)
     }
+
+    private var lastStill = true
 
     /** Ce qu'il faut pour apprendre un pet : son empreinte et son image, retrouvées par sa place à l'écran. */
     @Volatile private var prints: Map<Box, Fingerprint?> = emptyMap()
     fun print(box: Box) = prints[box]
     fun picture(box: Box): android.graphics.Bitmap? {
         val seen = frame ?: return null
-        val x = (box.x / scale).toInt().coerceIn(0, seen.width - 1); val y = (box.y / scale).toInt().coerceIn(0, seen.height - 1)
+        val x = ((box.x - left) / scale).toInt().coerceIn(0, seen.width - 1); val y = ((box.y - top) / scale).toInt().coerceIn(0, seen.height - 1)
         val w = min((box.width / scale).toInt(), seen.width - x); val h = min((box.height / scale).toInt(), seen.height - y)
         return if (w < 1 || h < 1) null else android.graphics.Bitmap.createBitmap(seen.pixels, y * seen.width + x, seen.width, w, h, android.graphics.Bitmap.Config.ARGB_8888)
     }
@@ -255,23 +224,7 @@ class Scanner(
     private fun forget() {
         grid = null
         stabilizer.reset()
-        quiet = 0; last = null; read = null; shown = null
-        if (showing) { showing = false; onReading(null) }
-    }
-
-    private fun copy(image: Image): Frame {
-        val plane = image.planes[0]
-        val row = plane.rowStride / 4
-        val buffer = plane.buffer.asIntBuffer()
-        val pixels = IntArray(image.width * image.height)
-        for (y in 0 until image.height) { buffer.position(y * row); buffer.get(pixels, y * image.width, image.width) }
-        // Les octets R, V, B, A sont lus d'un coup : selon le sens de lecture, il reste à les remettre dans l'ordre.
-        val little = plane.buffer.order() == java.nio.ByteOrder.LITTLE_ENDIAN
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            pixels[i] = if (little) 0xFF000000.toInt() or (c and 0xFF shl 16) or (c and 0xFF00) or (c shr 16 and 0xFF)
-            else 0xFF000000.toInt() or (c ushr 8)
-        }
-        return Frame(image.width, image.height, pixels)
+        quiet = 0; last = null; read = null; shown = null; stabilizing = false; boxes = emptyList(); still = true
+        if (showing) { showing = false; onReading(null, true) }
     }
 }

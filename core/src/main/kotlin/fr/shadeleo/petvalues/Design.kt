@@ -264,6 +264,32 @@ fun bannerPlace(trade: Box, screen: Box, bag: Box? = null): Box? {
     return Box(trade.x, Math.round(minOf(y, limit - height)).toInt(), trade.width, Math.round(height).toInt())
 }
 
+/**
+ * Le bandeau sur téléphone et tablette. Le trade y prend presque tout l'écran : si le haut est trop court, le bandeau se met dessous,
+ * puis rétrécit, puis passe sur la ligne des pseudos. Il ne couvre ni les cases, ni les boutons du trade, ni le sac ([bag]).
+ */
+fun phoneBanner(trade: Box, screen: Box, bag: Box? = null): Box? {
+    val unit = trade.width / BANNER_WIDTH
+    val gap = screen.height / 100.0
+    // Bords de la fenêtre du trade, mesurés en jeu sur téléphone : pseudos au-dessus, boutons Accepter et Refuser en dessous.
+    val roof = minOf(trade.y - trade.width * 0.085, if (bag == null) Double.MAX_VALUE else bag.y - bag.width * 0.05)
+    val floor = maxOf(trade.bottom + trade.width * 0.155, bag?.bottom?.toDouble() ?: 0.0)
+    fun place(height: Double, scale: Double, y: Double): Box {
+        val width = trade.width * scale
+        return Box(Math.round(trade.x + (trade.width - width) / 2).toInt(), Math.round(y).toInt(), Math.round(width).toInt(), Math.round(height * unit * scale).toInt())
+    }
+    val above = roof - gap - (screen.y + gap); val below = screen.bottom - gap - (floor + gap)
+    if (above >= FULL * unit) return place(FULL, 1.0, roof - gap - FULL * unit)
+    if (below >= FULL * unit) return place(FULL, 1.0, floor + gap)
+    fun fit(room: Double) = (room / (SMALL * unit)).coerceAtMost(1.0)
+    // À peu près pareil des deux côtés : dessous, car le haut porte les boutons de Roblox et l'argent du joueur.
+    if (fit(below) >= 0.62 && fit(below) >= fit(above) - 0.1) return place(SMALL, fit(below), floor + gap)
+    if (fit(above) >= 0.62) return place(SMALL, fit(above), roof - gap - SMALL * unit * fit(above))
+    if (bag != null) return null
+    val line = fit(trade.y - screen.y - 4 * unit).coerceAtMost(0.85)
+    return if (line >= 0.45) place(SMALL, line, trade.y - 3 * unit - SMALL * unit * line) else null
+}
+
 fun Pen.banner(width: Double, height: Double, summary: TradeSummary, alert: String?, system: ValueSystem, tint: Tint? = null) = keep {
     scale(width / BANNER_WIDTH, width / BANNER_WIDTH)
     val tall = height / (width / BANNER_WIDTH) > (FULL + SMALL) / 2

@@ -37,18 +37,6 @@ class TradeDisplay(private val banner: TradeBanner = TradeBanner()) {
     var last: Pair<TradeSummary?, String?> = null to null; private set
 }
 
-/** Une étape entre deux résultats : les nombres défilent et la barre glisse. À l'arrivée, c'est exactement [next]. */
-internal fun TradeSummary.toward(next: TradeSummary, part: Double): TradeSummary {
-    if (part >= 1) return next
-    fun between(a: Double, b: Double) = a + (b - a) * part
-    fun amount(a: Double, b: Double, text: String) = if (a == b || '?' in text) text else formatAmount(Math.round(between(a, b) * 100) / 100.0)
-    return next.copy(
-        mine = amount(mineTotal, next.mineTotal, next.mine), theirs = amount(theirTotal, next.theirTotal, next.theirs),
-        balance = next.balance?.let { end -> balance?.let { Math.round(between(it, end) * 100) / 100.0 } ?: end },
-        share = next.share?.let { end -> between(share ?: 0.5, end) },
-    )
-}
-
 /** Bandeau au-dessus du trade. Les clics le traversent ; sinon, il s'efface sous la souris. */
 class TradeBanner {
     private var content: Triple<TradeSummary, String?, ValueSystem>? = null

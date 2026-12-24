@@ -15,6 +15,7 @@ class SampleActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        title = ReaderService.TEST
         view = ImageView(this).apply {
             setBackgroundColor(Color.rgb(90, 140, 190))
             setOnClickListener { android.util.Log.i("Sample", "appui reçu par le jeu") }

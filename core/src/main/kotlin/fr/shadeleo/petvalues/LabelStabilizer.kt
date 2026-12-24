@@ -59,7 +59,7 @@ class LabelStabilizer {
             settling = tracks.any { it.seen < 2 },
         )
     }
-    private fun near(a: Box, b: Box) = abs(a.x - b.x) <= 4 && abs(a.y - b.y) <= 4
+    private fun near(a: Box, b: Box) = abs(a.x - b.x) <= 4 && abs(a.y - b.y) <= 4 && abs(a.width - b.width) <= 4
 
     private companion object { const val PATIENCE = 3 }
 }

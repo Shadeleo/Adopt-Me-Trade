@@ -1,9 +1,13 @@
 package fr.shadeleo.petvalues.android
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.*
 import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import fr.shadeleo.petvalues.*
 import fr.shadeleo.petvalues.Outline
@@ -79,19 +83,27 @@ fun View.pen(canvas: Canvas, draw: Pen.() -> Unit) {
     AndroidPen(canvas, context.gameFont()).run { keep { scale(density, density); draw() } }
 }
 
-/** Une valeur qui glisse jusqu'à sa cible. */
-class Slide(private val millis: Long, start: Double = 0.0, private val step: () -> Unit) {
+/** Une valeur qui glisse jusqu'à sa cible. Si la cible change en route, elle repart d'où elle est. */
+class Slide(private val millis: Long, start: Double = 0.0, private val ease: TimeInterpolator = AccelerateDecelerateInterpolator(), private val step: () -> Unit) {
     var value = start; private set
     var target = start; private set
     private var motion: ValueAnimator? = null
 
-    fun go(next: Double) {
-        if (next == target) return
+    /** [then] n'est appelé que si le mouvement va au bout. */
+    fun go(next: Double, animate: Boolean = true, then: () -> Unit = {}) {
+        if (next == target && animate) return
         target = next
-        motion?.cancel()
+        motion?.cancel(); motion = null
+        if (!animate) { value = next; return step() }
         motion = ValueAnimator.ofFloat(value.toFloat(), next.toFloat()).apply {
             duration = millis
-            addUpdateListener { value = if (it.animatedFraction >= 1f) next else (it.animatedValue as Float).toDouble(); step() }
+            interpolator = ease
+            addUpdateListener { value = if (it.animatedFraction >= 1f && it.currentPlayTime >= it.duration) next else (it.animatedValue as Float).toDouble(); step() }
+            addListener(object : AnimatorListenerAdapter() {
+                private var stopped = false
+                override fun onAnimationCancel(animation: Animator) { stopped = true }
+                override fun onAnimationEnd(animation: Animator) { if (!stopped) { value = next; step(); then() } }
+            })
             start()
         }
     }
