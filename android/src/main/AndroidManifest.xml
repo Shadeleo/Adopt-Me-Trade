@@ -9,6 +9,9 @@
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
+    <!-- Pour ouvrir Roblox après le bouton Jouer. -->
+    <queries><package android:name="com.roblox.client" /></queries>
+
     <application
         android:largeHeap="true"
         android:allowBackup="false"

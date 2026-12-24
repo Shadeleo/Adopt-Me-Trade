@@ -32,7 +32,7 @@ Le fichier n'a pas encore de signature officielle. Si le **Contrôle intelligent
 
 1. Ouvre `Values-Adopt-Me.apk` et accepte l'installation depuis ton navigateur si Android le demande.
 2. Autorise l'affichage au-dessus des autres apps.
-3. Appuie sur « Lancer » et partage tout l'écran.
+3. Appuie sur « Jouer » et partage tout l'écran : Roblox s'ouvre tout seul.
 
 **iPhone et iPad** : impossible. iOS ne laisse pas une app dessiner par-dessus un jeu.
 

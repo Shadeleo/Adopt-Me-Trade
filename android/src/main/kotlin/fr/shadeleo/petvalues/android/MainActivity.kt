@@ -3,6 +3,7 @@ package fr.shadeleo.petvalues.android
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -38,7 +39,7 @@ class MainActivity : Activity() {
             background = GradientDrawable().apply { setColor(Skin.White); cornerRadius = dp(18).toFloat(); setStroke(dp(3), Skin.Frame) }
         }
         main = TextButton(this, Skin.Green) { onMain() }
-        stop = TextButton(this, Skin.Red) { stopService(Intent(this, PopupService::class.java)) }.apply { text = "Arrêter" }
+        stop = TextButton(this, Skin.Red) { stopService(Intent(this, PopupService::class.java)); stop.visibility = View.GONE }.apply { text = "Arrêter" }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(24))
@@ -83,21 +84,45 @@ class MainActivity : Activity() {
         super.onResume()
         val allowed = Settings.canDrawOverlays(this)
         help.text = if (allowed) {
-            "Tout est prêt, les values sont déjà dedans. Appuie sur Lancer, accepte le partage de tout l'écran, puis ouvre Roblox.\n\nL'écran est lu sur ton appareil : rien n'est enregistré ni envoyé."
+            "Appuie sur Jouer et accepte le partage de l'écran. ${if (roblox() != null) "Roblox s'ouvre tout seul" else "Ouvre ensuite Roblox"}, et les values s'affichent sur tes pets.\n\nL'écran est lu sur ton appareil : rien n'est enregistré ni envoyé."
         } else {
-            "Pour s'afficher au-dessus du jeu, l'app a besoin de ton autorisation. Appuie sur le bouton, choisis Values Adopt Me, puis active l'option."
+            "Une seule fois : autorise l'app à s'afficher au-dessus du jeu. Choisis Values Adopt Me, active l'option, puis reviens ici."
         }
-        main.text = if (allowed) "Lancer" else "Autoriser l'affichage"
-        stop.visibility = if (allowed) View.VISIBLE else View.GONE
+        main.text = if (allowed) "Jouer" else "Autoriser"
+        stop.visibility = if (PopupService.running) View.VISIBLE else View.GONE
+        if (!PopupService.running) Values.prepare(this)
+        // De retour après l'autorisation, ou appelée par le pop-up en pause : on enchaîne sans autre appui.
+        if (allowed && (asked || intent.action == PLAY)) {
+            asked = false
+            intent.action = Intent.ACTION_MAIN
+            onMain()
+        }
     }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent) }
+
+    private var asked = false
+    private fun roblox() = packageManager.getLaunchIntentForPackage("com.roblox.client")
 
     private fun onMain() {
         if (!Settings.canDrawOverlays(this)) {
+            asked = true
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             return
         }
         // La notification permet de retrouver le pop-up une fois caché.
-        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFY)
+        } else share()
+    }
+
+    /** Oui ou non, la suite est la même : la notification n'est qu'un raccourci. */
+    override fun onRequestPermissionsResult(request: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(request, permissions, results)
+        if (request == NOTIFY && permissions.isNotEmpty()) share()
+    }
+
+    private fun share() {
         val manager = getSystemService(MediaProjectionManager::class.java)
         startActivityForResult(if (Build.VERSION.SDK_INT >= 34) manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent(), SHARE)
     }
@@ -108,8 +133,14 @@ class MainActivity : Activity() {
         if (result != RESULT_OK || data == null) return
         if (request == SHARE) {
             startForegroundService(Intent(this, PopupService::class.java).setAction(PopupService.SHOW).putExtra(PopupService.CONSENT, data))
+            roblox()?.let(::startActivity)
         }
     }
 
-    private companion object { const val SHARE = 2 }
+    companion object {
+        private const val NOTIFY = 1
+        private const val SHARE = 2
+        /** Relance la lecture tout de suite, sans passer par le bouton. */
+        const val PLAY = "jouer"
+    }
 }

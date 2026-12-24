@@ -51,7 +51,7 @@ fun Pen.label(w: Double, h: Double, value: String, paint: Tint, narrow: Double) 
     val width = if (natural <= narrow) natural.coerceAtLeast(h * 0.9) else w
     val edge = tile(width, h, h * 0.42, paint)
     // Des chiffres resserrés restent hauts, donc lisibles, même dans peu de place.
-    val fit = ((width - 2 * edge - h * 0.16) / advance).coerceAtMost(1.0)
+    val fit = ((width - 2 * edge - h * 0.07) / advance).coerceAtMost(1.0)
     val tall = (fit / 0.72).coerceAtMost(1.0)
     val x = width / 2 - advance * fit / 2; val y = (h - edge) / 2 + size * 0.325 * tall
     // Sur le jaune, trop clair pour du blanc, les chiffres sont foncés.

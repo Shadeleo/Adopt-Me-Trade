@@ -50,9 +50,10 @@ class PopupService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         enabled = prefs.getBoolean("enabled", true)
         state = PopupState(enabled, if (prefs.getString("system", "") == "FROST") ValueSystem.FROST else ValueSystem.SHARK, prefs.getBoolean("banner", true))
-        params.x = prefs.getInt("x", dp(16))
+        right = prefs.getBoolean("right", false)
         params.y = prefs.getInt("y", dp(96))
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Pop-up", NotificationManager.IMPORTANCE_LOW))
@@ -122,7 +123,7 @@ class PopupService : Service() {
         loading = true
         refresh()
         Thread {
-            val loaded = try { Values.load(this) } catch (error: java.io.IOException) { android.util.Log.w("Values", "Values illisibles", error); null }
+            val loaded = try { Values.ready(this) } catch (error: java.io.IOException) { android.util.Log.w("Values", "Values illisibles", error); null }
             main.post {
                 loading = false
                 values = loaded
@@ -174,6 +175,7 @@ class PopupService : Service() {
         main.removeCallbacks(quiet)
         state = state.copy(message = text)
         if (text != null && brief) main.postDelayed(quiet, 4_000)
+        foldLater()
         refresh()
     }
     private val quiet = Runnable { state = state.copy(message = null); refresh() }
@@ -186,8 +188,17 @@ class PopupService : Service() {
         panel.update(now)
     }
 
-    private fun press(key: PopupKey): Unit = when (key) {
-        PopupKey.TOGGLE -> if (projection == null) startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) else toggle()
+    /** Ouvert, le panneau cache des cases du jeu : il se replie seul dès qu'on ne s'en sert plus. */
+    private val fold = Runnable { if (expanded && shown != null && !state.editing && !state.reloading) display(expanded = false) }
+    private fun foldLater() {
+        main.removeCallbacks(fold)
+        if (expanded) main.postDelayed(fold, 6_000)
+    }
+
+    private fun press(key: PopupKey) { foldLater(); act(key) }
+
+    private fun act(key: PopupKey): Unit = when (key) {
+        PopupKey.TOGGLE -> if (projection == null) startActivity(Intent(this, MainActivity::class.java).setAction(MainActivity.PLAY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) else toggle()
         PopupKey.COLLAPSE -> display(expanded = false)
         PopupKey.QUIT -> stopSelf()
         PopupKey.SYSTEM -> {
@@ -268,6 +279,7 @@ class PopupService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         endShare()
         remove()
         super.onDestroy()
@@ -287,6 +299,7 @@ class PopupService : Service() {
     }
 
     private fun remove() {
+        main.removeCallbacks(fold)
         shown?.let(windows::removeView)
         shown = null
     }
@@ -307,6 +320,8 @@ class PopupService : Service() {
     private fun display(expanded: Boolean) {
         this.expanded = expanded
         remove()
+        foldLater()
+        if (!expanded) params.x = edge()
         refresh()
         val view: View = if (expanded) panel else bubble
         cover()
@@ -323,13 +338,26 @@ class PopupService : Service() {
         @Suppress("DEPRECATION") Point().also { windows.defaultDisplay.getRealSize(it) }
     }
 
-    private fun moveInside() {
+    /** La bulle se range contre un bord : elle ne cache ainsi ni le sac ni le trade. */
+    private var right = false
+    private fun edge() = if (right) maxOf(0, screen().x - dp(BUBBLE)) else 0
+
+    private fun moveInside(dragging: Boolean = false) {
         val view = shown ?: return
         val screen = screen()
-        params.x = params.x.coerceIn(0, maxOf(0, screen.x - view.width))
+        params.x = if (!expanded && !dragging) edge() else params.x.coerceIn(0, maxOf(0, screen.x - view.width))
         params.y = params.y.coerceIn(0, maxOf(0, screen.y - view.height))
         cover()
         windows.updateViewLayout(view, params)
+    }
+
+    /** Lâchée au milieu, la bulle glisse jusqu'au bord. */
+    private fun slide() {
+        val view = shown ?: return
+        android.animation.ValueAnimator.ofInt(params.x, edge()).setDuration(160).apply {
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { if (shown === view && !expanded) { params.x = it.animatedValue as Int; moveInside(dragging = true) } }
+        }.start()
     }
 
     /** Déplace la fenêtre ; un appui sans déplacement reste un clic. */
@@ -355,11 +383,13 @@ class PopupService : Service() {
                     if (dragging) {
                         params.x = startX + dx.toInt()
                         params.y = startY + dy.toInt()
-                        moveInside()
+                        moveInside(dragging = true)
                     }
                 }
                 MotionEvent.ACTION_UP -> if (dragging) {
-                    prefs.edit().putInt("x", params.x).putInt("y", params.y).apply()
+                    right = params.x + view.width / 2 > screen().x / 2
+                    prefs.edit().putBoolean("right", right).putInt("y", params.y).apply()
+                    if (expanded) foldLater() else slide()
                 } else if (view.hasOnClickListeners()) view.performClick()
             }
             return true
@@ -387,6 +417,9 @@ class PopupService : Service() {
     }
 
     companion object {
+        /** Vrai tant que le pop-up tourne. */
+        var running = false
+            private set
         private const val CHANNEL = "popup"
         const val SHOW = "afficher"
         const val HIDE = "cacher"

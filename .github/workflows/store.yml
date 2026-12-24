@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ["v*"]
     paths: ["outils/construire-msix.sh", "outils/store/**", ".github/workflows/store.yml"]
 permissions:
   contents: read

@@ -60,8 +60,36 @@ class Scanner(
         val now = screen()
         if (now == size) return true
         size = now
+        repairs = 0
+        return open(now, 0)
+    }
+
+    /**
+     * Pendant une rotation, Android garde parfois l'ancien cadrage : l'image arrive décalée, avec de grandes bandes noires, et le reste.
+     * Demander une taille à peine différente l'oblige à tout recadrer. Trois essais au plus : un jeu peut avoir de vraies bandes noires.
+     */
+    private fun repair(now: Frame): Boolean {
+        if (repairs >= 3 || now.width > now.height != size.x > size.y || System.nanoTime() - openedAt < 400_000_000 || !shifted(now)) return false
+        repairs++
+        android.util.Log.i("Values", "Image décalée, recadrage $repairs")
+        frame = null
+        return open(size, if (repairs % 2 == 1) 2 else 0)
+    }
+
+    private fun shifted(now: Frame): Boolean {
+        fun black(x: Int, y: Int) = now.pixels[y * now.width + x] and 0xFFFFFF == 0
+        val w = now.width; val h = now.height
+        fun column(x: Int) = (0 until h step 9).all { black(x, it) }
+        fun row(y: Int) = (0 until w step 9).all { black(it, y) }
+        return column(w - 1) && column(w * 7 / 8) || column(0) && column(w / 8) || row(0) && row(h / 8) || row(h - 1) && row(h * 7 / 8)
+    }
+    private var repairs = 0
+    private var openedAt = 0L
+
+    private fun open(now: Point, less: Int): Boolean {
+        openedAt = System.nanoTime()
         scale = max(1.0, min(now.x, now.y) / 720.0)
-        val width = (now.x / scale).toInt() and 1.inv(); val height = (now.y / scale).toInt() and 1.inv()
+        val width = ((now.x / scale).toInt() and 1.inv()) - less; val height = (now.y / scale).toInt() and 1.inv()
         val next = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         val before = images
         images = next
@@ -87,6 +115,8 @@ class Scanner(
         if (paused) { image?.close(); handler.postDelayed(loop, 100); return }
         // Android n'envoie une image que si l'écran change : sans nouvelle image, on ne relit que si une analyse vient de finir.
         val fresh = image?.use(::copy)
+        // L'image décalée peut être la dernière reçue : on la vérifie même si l'écran ne bouge plus.
+        if ((fresh ?: frame)?.let(::repair) == true) { handler.postDelayed(loop, 60); return }
         if (fresh != null) { behind(fresh); frame = fresh }
         val seen = frame
         val reader = grid?.let { reader(it.types) }
@@ -147,6 +177,7 @@ class Scanner(
         if (now - searchedAt < 1_500_000_000 && same(seen)) return
         searchedAt = now
         val screen = detectScreen(seen)
+        if (screen == null && gone(seen)) return forget()
         if (screen is GameScreen.Inventory && screen.grid != null) {
             grid = screen.grid; area = screen.area; lost = 0
             stabilizer.reset()
@@ -155,7 +186,26 @@ class Scanner(
         val result = stabilizer.update(appraiser!!.read(seen, screen))
         stabilizing = result != null && (result.settling || stabilizer.doubtful) || screen == null && result != null
         if (result == null) forget() else if (!result.settling) publish(result)
+        if (screen != null && result?.settling == false) shown = seen to result.area
         read = if (result?.trade != null && !result.settling && !stabilizer.doubtful) seen to result else null
+    }
+
+    /** Dernière image dont les étiquettes sont affichées, et sa partie utile. */
+    private var shown: Pair<Frame, Box>? = null
+
+    /** L'écran montre autre chose : garder les anciennes étiquettes mettrait une value sur le mauvais pet. */
+    private fun gone(now: Frame): Boolean {
+        val (before, zone) = shown ?: return false
+        if (before.width != now.width || before.height != now.height) return true
+        val covers = covers.map { it.small() }
+        var seen = 0; var changed = 0
+        for (y in max(0, zone.y) until min(now.height, zone.bottom) step 7) for (x in max(0, zone.x) until min(now.width, zone.right) step 7) {
+            if (covers.any { x in it.x until it.right && y in it.y until it.bottom }) continue
+            val a = before.pixels[y * now.width + x]; val b = now.pixels[y * now.width + x]
+            seen++
+            if (kotlin.math.abs((a shr 8 and 0xFF) - (b shr 8 and 0xFF)) > 24 || kotlin.math.abs((a and 0xFF) - (b and 0xFF)) > 24) changed++
+        }
+        return changed * 4 > seen
     }
 
     /** Dernier trade lu, avec son image. */
@@ -205,7 +255,7 @@ class Scanner(
     private fun forget() {
         grid = null
         stabilizer.reset()
-        quiet = 0; last = null; read = null
+        quiet = 0; last = null; read = null; shown = null
         if (showing) { showing = false; onReading(null) }
     }
 

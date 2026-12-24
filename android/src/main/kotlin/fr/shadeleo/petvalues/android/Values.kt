@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import fr.shadeleo.petvalues.*
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 
 /** Les values et images fournies avec l'app ou téléchargées depuis, et ce que le joueur a changé. */
 class Values private constructor(private val context: Context, val site: PetDatabase, private val names: Map<String, String>, private val catalog: Catalog?) {
@@ -27,6 +29,19 @@ class Values private constructor(private val context: Context, val site: PetData
         fun update(context: Context, current: PetDatabase?): Refreshed {
             val given = context.assets.list("base/images-pets").orEmpty().toSet()
             return OnlineValues().update(updates(context).apply { mkdirs() }.toPath(), current) { it in given }
+        }
+
+        private var prepared: FutureTask<Values?>? = null
+
+        /** Charge tout d'avance, dès l'accueil : les values sont prêtes quand le jeu s'ouvre. */
+        @Synchronized fun prepare(context: Context) {
+            if (prepared == null) prepared = FutureTask { load(context.applicationContext) }.also { Thread(it).start() }
+        }
+
+        /** Ce que [prepare] a chargé, une seule fois ; sinon, un chargement normal. */
+        fun ready(context: Context): Values? {
+            val waiting = synchronized(this) { prepared.also { prepared = null } } ?: return load(context)
+            return try { waiting.get() } catch (error: ExecutionException) { throw error.cause as? IOException ?: IOException(error.cause) }
         }
 
         /** Prend quelques secondes : jamais sur le fil d'affichage. */
